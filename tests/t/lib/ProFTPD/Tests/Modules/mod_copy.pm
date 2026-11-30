@@ -86,6 +86,26 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
+  copy_config_limit_dirs_mid_level_dir_issue2095 => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  copy_config_limit_read_leaf_file_issue2095 => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  copy_config_limit_write_mid_level_dir_issue2095 => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  copy_config_limit_write_leaf_file_issue2095 => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
   copy_config_limit_write_symlinks_issue2374 => {
     order => ++$order,
     test_class => [qw(bug forking)],
@@ -1464,6 +1484,539 @@ EOC
       if (-f $dst_file) {
         die("File $dst_file exists unexpectedly");
       }
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub copy_config_limit_dirs_mid_level_dir_issue2095 {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'copy');
+
+  my $src_dir = File::Spec->rel2abs("$setup->{home_dir}/src.d");
+  my $mid_dir = File::Spec->rel2abs("$src_dir/mid.d");
+  my $leaf_dir = File::Spec->rel2abs("$mid_dir/leaf.d");
+  mkpath($leaf_dir);
+
+  my $src_file = File::Spec->rel2abs("$leaf_dir/file.dat");
+  if (open(my $fh, "> $src_file")) {
+    unless (close($fh)) {
+      die("Can't write $src_file: $!");
+    }
+
+  } else {
+    die("Can't open $src_file: $!");
+  }
+
+  if ($< == 0) {
+    unless (chmod(0755, $src_dir, $mid_dir, $leaf_dir)) {
+      die("Can't set perms on $src_dir: $!");
+    }
+
+    unless (chown($setup->{uid}, $setup->{gid}, $src_dir, $mid_dir,
+        $leaf_dir, $src_file)) {
+      die("Can't set owner of $src_dir to $setup->{uid}/$setup->{gid}: $!");
+    }
+  }
+
+  my $dst_dir = File::Spec->rel2abs("$setup->{home_dir}/dst.d");
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Directory $mid_dir>
+  <Limit DIRS>
+    DenyAll
+  </Limit>
+</Directory>
+EOC
+
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      eval { $client->site('COPY', 'src.d', 'dst.d') };
+      unless ($@) {
+        die("SITE COPY succeeded unexpectedly");
+      }
+
+      my $resp_code = $client->response_code();
+      my $resp_msg = $client->response_msg();
+
+      my $expected = 550;
+      $self->assert($expected == $resp_code,
+        test_msg("Expected response code $expected, got $resp_code"));
+
+      $expected = "COPY: Operation not permitted";
+      $self->assert($expected eq $resp_msg,
+        test_msg("Expected response message '$expected', got '$resp_msg'"));
+
+      $self->assert(-d $dst_dir,
+        test_msg("Directory $dst_dir does not exist as expected"));
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub copy_config_limit_read_leaf_file_issue2095 {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'copy');
+
+  my $src_dir = File::Spec->rel2abs("$setup->{home_dir}/src.d");
+  my $mid_dir = File::Spec->rel2abs("$src_dir/mid.d");
+  my $leaf_dir = File::Spec->rel2abs("$mid_dir/leaf.d");
+  mkpath($leaf_dir);
+
+  my $src_file = File::Spec->rel2abs("$leaf_dir/file.dat");
+  if (open(my $fh, "> $src_file")) {
+    unless (close($fh)) {
+      die("Can't write $src_file: $!");
+    }
+
+  } else {
+    die("Can't open $src_file: $!");
+  }
+
+  if ($< == 0) {
+    unless (chmod(0755, $src_dir, $mid_dir, $leaf_dir)) {
+      die("Can't set perms on $src_dir: $!");
+    }
+
+    unless (chown($setup->{uid}, $setup->{gid}, $src_dir, $mid_dir,
+        $leaf_dir, $src_file)) {
+      die("Can't set owner of $src_dir to $setup->{uid}/$setup->{gid}: $!");
+    }
+  }
+
+  my $dst_dir = File::Spec->rel2abs("$setup->{home_dir}/dst.d");
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Directory $src_file>
+  <Limit READ>
+    DenyAll
+  </Limit>
+</Directory>
+EOC
+
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      eval { $client->site('COPY', 'src.d', 'dst.d') };
+      unless ($@) {
+        die("SITE COPY succeeded unexpectedly");
+      }
+
+      my $resp_code = $client->response_code();
+      my $resp_msg = $client->response_msg();
+
+      my $expected = 550;
+      $self->assert($expected == $resp_code,
+        test_msg("Expected response code $expected, got $resp_code"));
+
+      $expected = "COPY: Operation not permitted";
+      $self->assert($expected eq $resp_msg,
+        test_msg("Expected response message '$expected', got '$resp_msg'"));
+
+      $self->assert(-d $dst_dir,
+        test_msg("Directory $dst_dir does not exist as expected"));
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub copy_config_limit_write_mid_level_dir_issue2095 {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'copy');
+
+  my $src_dir = File::Spec->rel2abs("$setup->{home_dir}/src.d");
+  my $mid_dir = File::Spec->rel2abs("$src_dir/mid.d");
+  my $leaf_dir = File::Spec->rel2abs("$mid_dir/leaf.d");
+  mkpath($leaf_dir);
+
+  my $src_file = File::Spec->rel2abs("$leaf_dir/file.dat");
+  if (open(my $fh, "> $src_file")) {
+    unless (close($fh)) {
+      die("Can't write $src_file: $!");
+    }
+
+  } else {
+    die("Can't open $src_file: $!");
+  }
+
+  if ($< == 0) {
+    unless (chmod(0755, $src_dir, $mid_dir, $leaf_dir)) {
+      die("Can't set perms on $src_dir: $!");
+    }
+
+    unless (chown($setup->{uid}, $setup->{gid}, $src_dir, $mid_dir,
+        $leaf_dir, $src_file)) {
+      die("Can't set owner of $src_dir to $setup->{uid}/$setup->{gid}: $!");
+    }
+  }
+
+  my $dst_dir = File::Spec->rel2abs("$setup->{home_dir}/dst.d");
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Directory $dst_dir/mid.d>
+  <Limit WRITE>
+    DenyAll
+  </Limit>
+</Directory>
+EOC
+
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      eval { $client->site('COPY', 'src.d', 'dst.d') };
+      unless ($@) {
+        die("SITE COPY succeeded unexpectedly");
+      }
+
+      my $resp_code = $client->response_code();
+      my $resp_msg = $client->response_msg();
+
+      my $expected = 550;
+      $self->assert($expected == $resp_code,
+        test_msg("Expected response code $expected, got $resp_code"));
+
+      $expected = "COPY: Operation not permitted";
+      $self->assert($expected eq $resp_msg,
+        test_msg("Expected response message '$expected', got '$resp_msg'"));
+
+      $self->assert(-d $dst_dir,
+        test_msg("Directory $dst_dir does not exist as expected"));
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub copy_config_limit_write_leaf_file_issue2095 {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'copy');
+
+  my $src_dir = File::Spec->rel2abs("$setup->{home_dir}/src.d");
+  my $mid_dir = File::Spec->rel2abs("$src_dir/mid.d");
+  my $leaf_dir = File::Spec->rel2abs("$mid_dir/leaf.d");
+  mkpath($leaf_dir);
+
+  my $src_file = File::Spec->rel2abs("$leaf_dir/file.dat");
+  if (open(my $fh, "> $src_file")) {
+    unless (close($fh)) {
+      die("Can't write $src_file: $!");
+    }
+
+  } else {
+    die("Can't open $src_file: $!");
+  }
+
+  if ($< == 0) {
+    unless (chmod(0755, $src_dir, $mid_dir, $leaf_dir)) {
+      die("Can't set perms on $src_dir: $!");
+    }
+
+    unless (chown($setup->{uid}, $setup->{gid}, $src_dir, $mid_dir,
+        $leaf_dir, $src_file)) {
+      die("Can't set owner of $src_dir to $setup->{uid}/$setup->{gid}: $!");
+    }
+  }
+
+  my $dst_dir = File::Spec->rel2abs("$setup->{home_dir}/dst.d");
+  my $dst_file = File::Spec->rel2abs("$dst_dir/mid.d/leaf.d/file.dat");
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Directory $dst_file>
+  <Limit WRITE>
+    DenyAll
+  </Limit>
+</Directory>
+EOC
+
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      eval { $client->site('COPY', 'src.d', 'dst.d') };
+      unless ($@) {
+        die("SITE COPY succeeded unexpectedly");
+      }
+
+      my $resp_code = $client->response_code();
+      my $resp_msg = $client->response_msg();
+
+      my $expected = 550;
+      $self->assert($expected == $resp_code,
+        test_msg("Expected response code $expected, got $resp_code"));
+
+      $expected = "COPY: Operation not permitted";
+      $self->assert($expected eq $resp_msg,
+        test_msg("Expected response message '$expected', got '$resp_msg'"));
+
+      $self->assert(-d $dst_dir,
+        test_msg("Directory $dst_dir does not exist as expected"));
     };
     if ($@) {
       $ex = $@;
