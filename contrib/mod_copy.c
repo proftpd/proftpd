@@ -47,9 +47,22 @@ static int copy_sess_init(void);
 
 /* These are copied largely from src/mkhome.c */
 
-static int create_dir(const char *dir) {
+static int create_dir(pool *p, const char *dir) {
   struct stat st;
   int res = -1;
+  cmd_rec *cmd;
+
+  cmd = pr_cmd_alloc(p, 2, C_MKD, dir);
+
+  if (!dir_check(cmd->tmp_pool, cmd, G_WRITE, dir, NULL)) {
+    pr_log_debug(DEBUG8, "%s %s denied by <Limit> configuration",
+      (char *) cmd->argv[0], dir);
+    destroy_pool(cmd->pool);
+    errno = EPERM;
+    return -1;
+  }
+
+  destroy_pool(cmd->pool);
 
   pr_fs_clear_cache2(dir);
   res = pr_fsio_stat(dir, &st);
@@ -137,13 +150,17 @@ static int create_path(pool *p, const char *path) {
       return -1;
     }
 
-    res = create_dir(curr_path);
+    res = create_dir(p, curr_path);
     if (res < 0) {
+      int xerrno = errno;
+
       pr_cmd_dispatch_phase(cmd, POST_CMD_ERR, 0);
       pr_cmd_dispatch_phase(cmd, LOG_CMD_ERR, 0);
       pr_response_clear(&resp_err_list);
 
       destroy_pool(sub_pool);
+
+      errno = xerrno;
       return -1;
     }
 
@@ -156,12 +173,80 @@ static int create_path(pool *p, const char *path) {
   return 0;
 }
 
+static int copy_file(pool *p, const char *src_path, const char *dst_path,
+    int flags) {
+  cmd_rec *cmd;
+
+  cmd = pr_cmd_alloc(p, 3, "COPY", src_path, dst_path);
+
+  if (!dir_check(cmd->tmp_pool, cmd, G_READ, src_path, NULL)) {
+    pr_log_debug(DEBUG8, "%s %s denied by <Limit> configuration",
+      (char *) cmd->argv[0], src_path);
+    destroy_pool(cmd->pool);
+    errno = EPERM;
+    return -1;
+  }
+
+  if (!dir_check(cmd->tmp_pool, cmd, G_WRITE, dst_path, NULL)) {
+    pr_log_debug(DEBUG8, "%s %s denied by <Limit> configuration",
+      (char *) cmd->argv[0], dst_path);
+    destroy_pool(cmd->pool);
+    errno = EPERM;
+    return -1;
+  }
+
+  destroy_pool(cmd->pool);
+  return pr_fs_copy_file2(src_path, dst_path, flags, NULL);
+}
+
+static int copy_symlink(pool *p, const char *src_path, const char *dst_path,
+    int flags) {
+  cmd_rec *cmd;
+
+  cmd = pr_cmd_alloc(p, 3, "COPY", src_path, dst_path);
+
+  if (!dir_check(cmd->tmp_pool, cmd, G_READ, src_path, NULL)) {
+    pr_log_debug(DEBUG8, "%s %s denied by <Limit> configuration",
+      (char *) cmd->argv[0], src_path);
+    destroy_pool(cmd->pool);
+    errno = EPERM;
+    return -1;
+  }
+
+  if (!dir_check(cmd->tmp_pool, cmd, G_WRITE, dst_path, NULL)) {
+    pr_log_debug(DEBUG8, "%s %s denied by <Limit> configuration",
+      (char *) cmd->argv[0], dst_path);
+    destroy_pool(cmd->pool);
+    errno = EPERM;
+    return -1;
+  }
+
+  destroy_pool(cmd->pool);
+  return pr_fs_copy_symlink(src_path, dst_path, flags);
+}
+
 static int copy_dir(pool *p, const char *src_dir, const char *dst_dir,
     int flags) {
   DIR *dh = NULL;
   struct dirent *dent = NULL;
   int res = 0;
   pool *iter_pool = NULL;
+  cmd_rec *cmd;
+
+  /* First, check whether any <Limit DIRs> policies restrict us from reading
+   * this directory.
+   */
+  cmd = pr_cmd_alloc(p, 3, "COPY", src_dir, dst_dir);
+  if (!dir_check(cmd->tmp_pool, cmd, G_DIRS, src_dir, NULL)) {
+    pr_log_debug(DEBUG8, "%s %s denied by <Limit> configuration",
+      (char *) cmd->argv[0], src_dir);
+    destroy_pool(cmd->pool);
+    errno = EPERM;
+    return -1;
+  }
+
+  destroy_pool(cmd->pool);
+  cmd = NULL;
 
   dh = opendir(src_dir);
   if (dh == NULL) {
@@ -212,7 +297,6 @@ static int copy_dir(pool *p, const char *src_dir, const char *dst_dir,
     /* Is this path to a regular file? */
     } else if (S_ISREG(st.st_mode)) {
       struct stat dst_st;
-      cmd_rec *cmd;
 
       /* Honor AllowOverwrite for existing destination files, as copy_paths()
        * does for a single file.
@@ -259,7 +343,7 @@ static int copy_dir(pool *p, const char *src_dir, const char *dst_dir,
         break;
 
       } else {
-        if (pr_fs_copy_file2(src_path, dst_path, flags, NULL) < 0) {
+        if (copy_file(iter_pool, src_path, dst_path, flags) < 0) {
           int xerrno = errno;
 
           pr_log_debug(DEBUG7, MOD_COPY_VERSION
@@ -305,7 +389,7 @@ static int copy_dir(pool *p, const char *src_dir, const char *dst_dir,
 
     /* Is this path a symlink? */
     } else if (S_ISLNK(st.st_mode)) {
-      if (pr_fs_copy_symlink(src_path, dst_path, flags) < 0) {
+      if (copy_symlink(iter_pool, src_path, dst_path, flags) < 0) {
         res = -1;
         break;
       }
@@ -397,7 +481,7 @@ static int copy_paths(pool *p, const char *from, const char *to) {
       }
     }
 
-    res = pr_fs_copy_file2(from, to, flags, NULL);
+    res = copy_file(p, from, to, flags);
     if (res < 0) {
       xerrno = errno;
 
@@ -473,7 +557,7 @@ static int copy_paths(pool *p, const char *from, const char *to) {
         "lstat(2) error for destination path '%s': %s", to, strerror(errno));
     }
 
-    res = pr_fs_copy_file2(from, to, flags, NULL);
+    res = copy_file(p, from, to, flags);
     if (res < 0) {
       int xerrno = errno;
 
