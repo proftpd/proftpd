@@ -4402,6 +4402,41 @@ static int tls_sni_cb(SSL *ssl, int *alert_desc, void *user_data) {
     return SSL_TLSEXT_ERR_OK;
   }
 
+  if (session.user != NULL) {
+    /* If the client has already authenticated, ignore this SNI.  This could
+     * happen, for example, during server-initiated TLS 1.2 renegotiations.
+     */
+    pr_trace_msg(trace_channel, 5,
+      "client sent SNI '%s', ignoring because client has already authenticated",
+      server_name);
+    return SSL_TLSEXT_ERR_OK;
+  }
+
+  /* Due to TLS 1.3 HelloRetryRequest behavior, it is possible for the client
+   * to have sent us an SNI once already on the control connection.  Make sure
+   * this SNI matches the previous one, if any.  Yes, hostnames are
+   * case-insensitive, in theory.  But a well-behaved client would send the
+   * exact same SNI in the HRR case, and an ill-behaved one would not.  So
+   * an exact match here is a realistic expectation, I feel.
+   *
+   * We know that this will be the HRR case if ctrl_ssl is NULL (indicating
+   * that no TLS session has completed yet on the control connection) but
+   * we already have an SNI note.
+   */
+
+  if (ctrl_ssl == NULL &&
+      sni != NULL) {
+    if (strcmp(server_name, sni) != 0) {
+      tls_log("warning: SNI '%s' does not match previous SNI '%s', rejecting "
+        "SSL/TLS connection", server_name, sni);
+      pr_log_pri(PR_LOG_NOTICE, MOD_TLS_VERSION
+        ": SNI '%s' does not match previous SNI '%s', rejecting "
+        "SSL/TLS connection", server_name, sni);
+      *alert_desc = SSL_AD_ACCESS_DENIED;
+      return SSL_TLSEXT_ERR_ALERT_FATAL;
+    }
+  }
+
   /* Per RFC 6066, literal IPv4/IPv6 addresses are NOT permitted in the
    * SNI.  However, some clients will still send such IP addresses.
    * We can safely ignore these, since any IP-based virtual host selection
