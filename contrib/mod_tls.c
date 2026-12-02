@@ -505,7 +505,7 @@ static DH *get_dh4096(void) {
 
 #if defined(SSL_CTRL_SET_TLSEXT_TICKET_KEY_CB)
 # define TLS_USE_SESSION_TICKETS
-#endif
+#endif /* SSL_CTRL_SET_TLSEXT_TICKET_KEY_CB */
 
 module tls_module;
 
@@ -4332,257 +4332,257 @@ static DH *tls_dh_cb(SSL *ssl, int is_export, int keylen) {
 #if !defined(OPENSSL_NO_TLSEXT)
 # if defined(TLSEXT_MAXLEN_host_name)
 static int tls_sni_cb(SSL *ssl, int *alert_desc, void *user_data) {
-  const char *server_name = NULL;
+  const char *server_name = NULL, *host = NULL, *sni = NULL;
+  server_rec *named_server = NULL;
+  unsigned char *engine = NULL;
+  SSL_SESSION *sess = NULL;
 
   server_name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
-  if (server_name != NULL) {
-    const char *host = NULL, *sni;
-    server_rec *named_server = NULL;
+  if (server_name == NULL) {
+    return SSL_TLSEXT_ERR_OK;
+  }
 
-    pr_trace_msg(trace_channel, 5, "received SNI '%s'", server_name);
+  pr_trace_msg(trace_channel, 5, "received SNI '%s'", server_name);
 
-    /* If we have already received a HOST command, then we need to
-     * check that the SNI value matches that of the HOST.  Otherwise,
-     * we stash the SNI, so that if/when a HOST command is received,
-     * we can check the HOST name against the SNI.
+  /* If we have already received a HOST command, then we need to check that
+   * the SNI value matches that of the HOST.  Otherwise, we stash the SNI,
+   * so that if/when a HOST command is received, we can check the HOST name
+   * against the SNI.
+   *
+   * RFC 7151, Section 3.2.2, does not mandate whether HOST must be sent
+   * before e.g. AUTH TLS or not; the only example the RFC provides shows
+   * AUTH TLS being used before HOST.  Section 4 of that RFC goes on to
+   * recommend using HOST before AUTH, in general, unless the SNI extension
+   * will be used, in which case, clients should use AUTH TLS before HOST.
+   * We need to be ready for either case.
+   *
+   * Note that this SNI/HOST check can only really happen for control
+   * connections, not data connections.  FTPS clients do not receive/use
+   * DNS hostnames for data connections, only IP addresses.
+   */
+
+  host = pr_table_get(session.notes, "mod_core.host", NULL);
+
+  /* If we have already stashed an SNI, it means this is probably a data
+   * connection.
+   *
+   * For data connections where an SNI is provided, we MIGHT be able to
+   * validate that SNI (assuming it is an IP address) against our IP address,
+   * at least.
+   */
+  sni = pr_table_get(session.notes, "mod_tls.sni", NULL);
+
+  if (host != NULL &&
+      sni == NULL) {
+    /* If the requested HOST does not match the SNI, it's a fatal error.
      *
-     * RFC 7151, Section 3.2.2, does not mandate whether HOST must be
-     * sent before e.g. AUTH TLS or not; the only example the RFC provides
-     * shows AUTH TLS being used before HOST.  Section 4 of that RFC goes
-     * on to recommend using HOST before AUTH, in general, unless the SNI
-     * extension will be used, in which case, clients should use AUTH TLS
-     * before HOST.  We need to be ready for either case.
-     *
-     * Note that this SNI/HOST check can only really happen for control
-     * connections, not data connections.  FTPS clients do not receive/use
-     * DNS hostnames for data connections, only IP addresses.
+     * Bear in mind, however, that the HOST command might have used an
+     * IPv4/IPv6 address, NOT a name.  If that is the case, we do NOT want
+     * compare that with SNI.  Do we?
      */
 
-    host = pr_table_get(session.notes, "mod_core.host", NULL);
-
-    /* If we have already stashed an SNI, it means this is probably a data
-     * connection.
-     *
-     * For data connections where an SNI is provided, we MIGHT be able to
-     * validate that SNI (assuming it is an IP address) against our IP address,
-     * at least.
-     */
-    sni = pr_table_get(session.notes, "mod_tls.sni", NULL);
-
-    if (host != NULL &&
-        sni == NULL) {
-      /* If the requested HOST does not match the SNI, it's a fatal error.
-       *
-       * Bear in mind, however, that the HOST command might have used an
-       * IPv4/IPv6 address, NOT a name.  If that is the case, we do NOT want
-       * compare that with SNI.  Do we?
-       */
-
-      if (pr_netaddr_is_v4(host) != TRUE &&
-          pr_netaddr_is_v6(host) != TRUE) {
-        if (strcasecmp(host, server_name) != 0) {
-          tls_log("warning: SNI '%s' does not match HOST '%s', rejecting "
-            "SSL/TLS connection", server_name, host);
-          pr_log_pri(PR_LOG_NOTICE, MOD_TLS_VERSION
-            ": SNI '%s' does not match HOST '%s', rejecting SSL/TLS connection",
-            server_name, host);
-          *alert_desc = SSL_AD_ACCESS_DENIED;
-          return SSL_TLSEXT_ERR_ALERT_FATAL;
-        }
-      }
-    }
-
-    if (tls_opts & TLS_OPT_IGNORE_SNI) {
-      pr_trace_msg(trace_channel, 5,
-        "client sent SNI '%s', ignoring due to IgnoreSNI TLSOption",
-        server_name);
-      return SSL_TLSEXT_ERR_OK;
-    }
-
-    /* Per RFC 6066, literal IPv4/IPv6 addresses are NOT permitted in the
-     * SNI.  However, some clients will still send such IP addresses.
-     * We can safely ignore these, since any IP-based virtual host selection
-     * happens at TCP connect time.
-     */
-    if (pr_netaddr_is_v4(server_name) == TRUE ||
-        pr_netaddr_is_v6(server_name) == TRUE) {
-      pr_trace_msg(trace_channel, 5,
-        "client sent IP address SNI '%s', ignoring", server_name);
-      return SSL_TLSEXT_ERR_OK;
-    }
-
-    if (pr_table_add_dup(session.notes, "mod_tls.sni",
-        (char *) server_name, 0) < 0) {
-
-      /* The session.notes may already have the SNI from the ctrl channel;
-       * no need to overwrite that.
-       */
-      if (errno != EEXIST) {
-        pr_trace_msg(trace_channel, 3,
-          "error stashing 'mod_tls.sni' in session.notes: %s", strerror(errno));
-      }
-    }
-
-    /* Notify any listeners (e.g. mod_autohost) of the requested name, to
-     * given them a chance to update/modify the configuration.
-     */
-    pr_event_generate("mod_tls.sni", server_name);
-
-    /* If we have no name-based virtual servers configured (no ServerAlias),
-     * then just ignore the SNI.  Otherwise, configurations which have been
-     * working will "break" unexpectedly, due to SNI support.
-     */
-    if (pr_namebind_count(main_server) == 0) {
-      pr_trace_msg(trace_channel, 5,
-        "no name-based <VirtualHost> configured, ignoring SNI '%s'",
-        server_name);
-      return SSL_TLSEXT_ERR_OK;
-    }
-
-    /* See if we have a name-based vhost matching the SNI; if so, we want
-     * to switch to that vhost, in case it is configured with different
-     * server certificates, CAs.
-     */
-
-    named_server = pr_namebind_get_server(server_name, main_server->addr,
-      session.c->local_port);
-    if (named_server == NULL) {
-      tls_log("no matching server found for client-sent SNI '%s', rejecting "
-        "SSL/TLS connection", server_name);
-      pr_log_pri(PR_LOG_NOTICE, MOD_TLS_VERSION
-        ": no matching server found for client-sent SNI '%s', "
-        "rejecting SSL/TLS connection", server_name);
-#if defined(SSL_AD_UNRECOGNIZED_NAME)
-      *alert_desc = SSL_AD_UNRECOGNIZED_NAME;
-#else
-      *alert_desc = SSL_AD_ACCESS_DENIED;
-#endif /* SSL_AD_UNRECOGNIZED_NAME */
-      return SSL_TLSEXT_ERR_ALERT_FATAL;
-    }
-
-    if (named_server != main_server) {
-      unsigned char *engine;
-      SSL_SESSION *sess;
-
-      /* First, check to see whether mod_tls is even enabled for the named
-       * vhost.
-       */
-      engine = get_param_ptr(named_server->conf, "TLSEngine", FALSE);
-      if (engine == NULL ||
-          *engine == FALSE) {
-        tls_log("TLSEngine not enabled for SNI '%s', rejecting client",
-          server_name);
+    if (pr_netaddr_is_v4(host) != TRUE &&
+        pr_netaddr_is_v6(host) != TRUE) {
+      if (strcasecmp(host, server_name) != 0) {
+        tls_log("warning: SNI '%s' does not match HOST '%s', rejecting "
+          "SSL/TLS connection", server_name, host);
         pr_log_pri(PR_LOG_NOTICE, MOD_TLS_VERSION
-          ": TLSEngine not enabled for SNI '%s', rejecting client",
-          server_name);
-
-#if defined(SSL_AD_UNRECOGNIZED_NAME)
-        *alert_desc = SSL_AD_UNRECOGNIZED_NAME;
-#else
-        *alert_desc = SSL_AD_HANDSHAKE_FAILURE;
-#endif /* SSL_AD_UNRECOGNIZED_NAME */
-        return SSL_TLSEXT_ERR_ALERT_FATAL;
-      }
-
-      tls_lookup_all(named_server);
-
-      /* Check to see if a passphrase has been entered for this server. */
-      tls_pkey = tls_lookup_pkey(named_server, TRUE, TRUE);
-
-      if (tls_ssl_set_all(named_server, ssl) < 0) {
-        tls_log("error initializing OpenSSL session for SNI '%s'", server_name);
-        pr_log_pri(PR_LOG_NOTICE, MOD_TLS_VERSION
-          ": error initializing OpenSSL session for SNI '%s'", server_name);
+          ": SNI '%s' does not match HOST '%s', rejecting SSL/TLS connection",
+          server_name, host);
         *alert_desc = SSL_AD_ACCESS_DENIED;
         return SSL_TLSEXT_ERR_ALERT_FATAL;
       }
+    }
+  }
 
-      /* Our new SSL_CTX, from the SNI, might have different protocol
-       * versions enabled.  However, due to the _timing_ of when this SNI
-       * callback is invoked during the TLS handshake processing, the
-       * "acceptable" server protocol version has already been determined
-       * based on the original SSL_CTX.  This means that we need to check
-       * for incompatible protocol versions ourselves.  Fun!
-       *
-       * We implement this in a naive manner: if the new SSL_CTX has an
-       * SSL_OP_NO_ option enabled for the protocol version currently
-       * selected by our SSL_SESSION, fail the callback with
-       * SSL_AD_PROTOCOL_VERSION.
-       */
-      sess = SSL_get_session(ssl);
-      if (sess != NULL) {
-        SSL_CTX *ctx;
-        long ctx_options;
-        int protocol_ok = FALSE, sess_version;
+  if (tls_opts & TLS_OPT_IGNORE_SNI) {
+    pr_trace_msg(trace_channel, 5,
+      "client sent SNI '%s', ignoring due to IgnoreSNI TLSOption",
+      server_name);
+    return SSL_TLSEXT_ERR_OK;
+  }
 
-        ctx = SSL_get_SSL_CTX(ssl);
-        ctx_options = SSL_CTX_get_options(ctx);
+  /* Per RFC 6066, literal IPv4/IPv6 addresses are NOT permitted in the
+   * SNI.  However, some clients will still send such IP addresses.
+   * We can safely ignore these, since any IP-based virtual host selection
+   * happens at TCP connect time.
+   */
+  if (pr_netaddr_is_v4(server_name) == TRUE ||
+      pr_netaddr_is_v6(server_name) == TRUE) {
+    pr_trace_msg(trace_channel, 5,
+      "client sent IP address SNI '%s', ignoring", server_name);
+    return SSL_TLSEXT_ERR_OK;
+  }
+
+  if (pr_table_add_dup(session.notes, "mod_tls.sni",
+      (char *) server_name, 0) < 0) {
+
+    /* The session.notes may already have the SNI from the ctrl channel;
+     * no need to overwrite that.
+     */
+      if (errno != EEXIST) {
+      pr_trace_msg(trace_channel, 3,
+        "error stashing 'mod_tls.sni' in session.notes: %s", strerror(errno));
+    }
+  }
+
+  /* Notify any listeners (e.g. mod_autohost) of the requested name, to
+   * given them a chance to update/modify the configuration.
+   */
+  pr_event_generate("mod_tls.sni", server_name);
+
+  /* If we have no name-based virtual servers configured (no ServerAlias),
+   * then just ignore the SNI.  Otherwise, configurations which have been
+   * working will "break" unexpectedly, due to SNI support.
+   */
+  if (pr_namebind_count(main_server) == 0) {
+    pr_trace_msg(trace_channel, 5,
+      "no name-based <VirtualHost> configured, ignoring SNI '%s'",
+      server_name);
+    return SSL_TLSEXT_ERR_OK;
+  }
+
+  /* See if we have a name-based vhost matching the SNI; if so, we want
+   * to switch to that vhost, in case it is configured with different
+   * server certificates, CAs.
+   */
+
+  named_server = pr_namebind_get_server(server_name, main_server->addr,
+    session.c->local_port);
+  if (named_server == NULL) {
+    tls_log("no matching server found for client-sent SNI '%s', rejecting "
+      "SSL/TLS connection", server_name);
+    pr_log_pri(PR_LOG_NOTICE, MOD_TLS_VERSION
+      ": no matching server found for client-sent SNI '%s', "
+      "rejecting SSL/TLS connection", server_name);
+#if defined(SSL_AD_UNRECOGNIZED_NAME)
+    *alert_desc = SSL_AD_UNRECOGNIZED_NAME;
+#else
+    *alert_desc = SSL_AD_ACCESS_DENIED;
+#endif /* SSL_AD_UNRECOGNIZED_NAME */
+    return SSL_TLSEXT_ERR_ALERT_FATAL;
+  }
+
+  if (named_server == main_server) {
+    /* The named vhost IS already our current vhost; nothing to do. */
+    return SSL_TLSEXT_ERR_OK;
+  }
+
+  /* First, check to see whether mod_tls is even enabled for the named
+   * vhost.
+   */
+  engine = get_param_ptr(named_server->conf, "TLSEngine", FALSE);
+  if (engine == NULL ||
+      *engine == FALSE) {
+    tls_log("TLSEngine not enabled for SNI '%s', rejecting client",
+      server_name);
+    pr_log_pri(PR_LOG_NOTICE, MOD_TLS_VERSION
+      ": TLSEngine not enabled for SNI '%s', rejecting client", server_name);
+
+#if defined(SSL_AD_UNRECOGNIZED_NAME)
+    *alert_desc = SSL_AD_UNRECOGNIZED_NAME;
+#else
+    *alert_desc = SSL_AD_HANDSHAKE_FAILURE;
+#endif /* SSL_AD_UNRECOGNIZED_NAME */
+    return SSL_TLSEXT_ERR_ALERT_FATAL;
+  }
+
+  tls_lookup_all(named_server);
+
+  /* Check to see if a passphrase has been entered for this server. */
+  tls_pkey = tls_lookup_pkey(named_server, TRUE, TRUE);
+
+  if (tls_ssl_set_all(named_server, ssl) < 0) {
+    tls_log("error initializing OpenSSL session for SNI '%s'", server_name);
+    pr_log_pri(PR_LOG_NOTICE, MOD_TLS_VERSION
+      ": error initializing OpenSSL session for SNI '%s'", server_name);
+    *alert_desc = SSL_AD_ACCESS_DENIED;
+    return SSL_TLSEXT_ERR_ALERT_FATAL;
+  }
+
+  /* Our new SSL_CTX, from the SNI, might have different protocol versions
+   * enabled.  However, due to the _timing_ of when this SNI callback is
+   * invoked during the TLS handshake processing, the "acceptable" server
+   * protocol version has already been determined based on the original
+   * SSL_CTX.  This means that we need to check for incompatible protocol
+   * versions ourselves.  Fun!
+   *
+   * We implement this in a naive manner: if the new SSL_CTX has an
+   * SSL_OP_NO_ option enabled for the protocol version currently selected
+   * by our SSL_SESSION, fail the callback with SSL_AD_PROTOCOL_VERSION.
+   */
+  sess = SSL_get_session(ssl);
+  if (sess != NULL) {
+    SSL_CTX *ctx;
+    long ctx_options;
+    int protocol_ok = FALSE, sess_version;
+
+    ctx = SSL_get_SSL_CTX(ssl);
+    ctx_options = SSL_CTX_get_options(ctx);
 
 #if (OPENSSL_VERSION_NUMBER >= 0x10100000L && !defined(HAVE_LIBRESSL)) || \
     (defined(HAVE_LIBRESSL) && LIBRESSL_VERSION_NUMBER >= 0x3050000L)
-        sess_version = SSL_SESSION_get_protocol_version(sess);
+    sess_version = SSL_SESSION_get_protocol_version(sess);
 #else
-        sess_version = sess->ssl_version;
+    sess_version = sess->ssl_version;
 #endif /* OpenSSL 1.1.x/LibreSSL-3.5.x and later */
 
-        switch (sess_version) {
-          case SSL3_VERSION:
-            if (!(ctx_options & SSL_OP_NO_SSLv3)) {
-              protocol_ok = TRUE;
-            }
-            break;
+    switch (sess_version) {
+      case SSL3_VERSION:
+        if (!(ctx_options & SSL_OP_NO_SSLv3)) {
+          protocol_ok = TRUE;
+        }
+        break;
 
-          case TLS1_VERSION:
-            if (!(ctx_options & SSL_OP_NO_TLSv1)) {
-              protocol_ok = TRUE;
-            }
-            break;
+      case TLS1_VERSION:
+        if (!(ctx_options & SSL_OP_NO_TLSv1)) {
+          protocol_ok = TRUE;
+        }
+        break;
 
 #if defined(TLS1_1_VERSION)
-          case TLS1_1_VERSION:
+      case TLS1_1_VERSION:
 # if defined(SSL_OP_NO_TLSv1_1)
-            if (!(ctx_options & SSL_OP_NO_TLSv1_1)) {
-              protocol_ok = TRUE;
-            }
+        if (!(ctx_options & SSL_OP_NO_TLSv1_1)) {
+          protocol_ok = TRUE;
+        }
 # endif /* SSL_OP_NO_TLSv1_1 */
-            break;
+        break;
 #endif /* TLS1_1_VERSION */
 
 #if defined(TLS1_2_VERSION)
-          case TLS1_2_VERSION:
+      case TLS1_2_VERSION:
 # if defined(SSL_OP_NO_TLSv1_2)
-            if (!(ctx_options & SSL_OP_NO_TLSv1_2)) {
-              protocol_ok = TRUE;
-            }
+        if (!(ctx_options & SSL_OP_NO_TLSv1_2)) {
+          protocol_ok = TRUE;
+        }
 # endif /* SSL_OP_NO_TLSv1_2 */
-            break;
+        break;
 #endif /* TLS1_2_VERSION */
 
 #if defined(TLS1_3_VERSION)
-          case TLS1_3_VERSION:
-            if (!(ctx_options & SSL_OP_NO_TLSv1_3)) {
-              protocol_ok = TRUE;
-            }
-            break;
+      case TLS1_3_VERSION:
+        if (!(ctx_options & SSL_OP_NO_TLSv1_3)) {
+          protocol_ok = TRUE;
+        }
+        break;
 #endif /* TLS1_3_VERSION */
 
-          default:
-            pr_trace_msg(trace_channel, 3,
-              "unknown/unsupported protocol version '%s' (%d) requested by "
-              "client", SSL_get_version(ssl), sess_version);
-            break;
-        }
+      default:
+        pr_trace_msg(trace_channel, 3,
+          "unknown/unsupported protocol version '%s' (%d) requested by "
+          "client", SSL_get_version(ssl), sess_version);
+        break;
+    }
 
-        if (protocol_ok == FALSE) {
-          tls_log("client-requested protocol version %s not supported by "
-            "SNI '%s' host", SSL_get_version(ssl), server_name);
-          pr_log_pri(PR_LOG_NOTICE, MOD_TLS_VERSION
-            ": client-requested protocol version %s not supported by "
-            "SNI '%s' host", SSL_get_version(ssl), server_name);
-          *alert_desc = SSL_AD_PROTOCOL_VERSION;
-          return SSL_TLSEXT_ERR_ALERT_FATAL;
-        }
-      }
+    if (protocol_ok == FALSE) {
+      tls_log("client-requested protocol version %s not supported by "
+        "SNI '%s' host", SSL_get_version(ssl), server_name);
+      pr_log_pri(PR_LOG_NOTICE, MOD_TLS_VERSION
+        ": client-requested protocol version %s not supported by "
+        "SNI '%s' host", SSL_get_version(ssl), server_name);
+      *alert_desc = SSL_AD_PROTOCOL_VERSION;
+      return SSL_TLSEXT_ERR_ALERT_FATAL;
     }
   }
 
@@ -14912,7 +14912,7 @@ MODRET set_tlsrenegotiate(cmd_rec *cmd) {
 
   CHECK_CONF(cmd, CONF_ROOT|CONF_VIRTUAL|CONF_GLOBAL);
 
-  if (strncasecmp(cmd->argv[1], "none", 5) == 0) {
+  if (strcasecmp(cmd->argv[1], "none") == 0) {
     add_config_param(cmd->argv[0], 0);
     return PR_HANDLED(cmd);
   }
@@ -14929,9 +14929,21 @@ MODRET set_tlsrenegotiate(cmd_rec *cmd) {
 
   for (i = 1; i < cmd->argc;) {
     if (strcmp(cmd->argv[i], "ctrl") == 0) {
+      char *ptr = NULL;
+      unsigned long n;
       int secs;
 
-      secs = atoi(cmd->argv[i+1]);
+      n = strtoul(cmd->argv[i+1], &ptr, 10);
+      if (ptr && *ptr) {
+        CONF_ERROR(cmd, pstrcat(cmd->tmp_pool, cmd->argv[i],
+          " must be valid number: '", cmd->argv[i+1], "'", NULL));
+      }
+
+      if (n > INT_MAX) {
+        n = INT_MAX;
+      }
+
+      secs = (int) n;
       *((int *) c->argv[0]) = secs;
 
       i += 2;
