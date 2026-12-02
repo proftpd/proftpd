@@ -8579,7 +8579,7 @@ static int tls_accept(conn_t *conn, unsigned char on_data) {
   if (tls_opts & TLS_OPT_ALLOW_CLIENT_RENEGOTIATIONS) {
     ssl->s3->flags |= SSL3_FLAGS_ALLOW_UNSAFE_LEGACY_RENEGOTIATION;
   }
-#endif
+#endif /* OpenSSL 0.9.8l */
 
   /* TLS handshake on the control channel... */
   if (on_data == FALSE) {
@@ -9026,7 +9026,7 @@ static int tls_connect(conn_t *conn) {
   if (tls_opts & TLS_OPT_ALLOW_CLIENT_RENEGOTIATIONS) {
     ssl->s3->flags |= SSL3_FLAGS_ALLOW_UNSAFE_LEGACY_RENEGOTIATION;
   }
-#endif
+#endif /* OpenSSL 0.9.8l */
 
   subj = tls_get_subj_name(ssl);
   if (subj) {
@@ -17415,8 +17415,11 @@ static int tls_ssl_set_options(SSL *ssl) {
   SSL_clear_options(ssl, SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION);
   if (tls_opts & TLS_OPT_ALLOW_CLIENT_RENEGOTIATIONS) {
     SSL_set_options(ssl, SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION);
+# if defined(SSL_OP_ALLOW_CLIENT_RENEGOTIATION)
+    SSL_set_options(ssl, SSL_OP_ALLOW_CLIENT_RENEGOTIATION);
+# endif /* SSL_OP_ALLOW_CLIENT_RENEGOTIATION */
   }
-#endif
+#endif /* OpenSSL 0.9.8l and later */
 
 #if defined(SSL_OP_CIPHER_SERVER_PREFERENCE)
   if (tls_use_server_cipher_preference == TRUE) {
@@ -18867,10 +18870,17 @@ static int tls_ctx_set_options(SSL_CTX *ctx) {
    * SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION.
    */
   SSL_CTX_clear_options(ctx, SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION);
+# if defined(SSL_OP_ALLOW_CLIENT_RENEGOTIATION)
+  SSL_CTX_clear_options(ctx, SSL_OP_ALLOW_CLIENT_RENEGOTIATION);
+# endif /* SSL_OP_ALLOW_CLIENT_RENEGOTIATION */
+
   if (tls_opts & TLS_OPT_ALLOW_CLIENT_RENEGOTIATIONS) {
     SSL_CTX_set_options(ctx, SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION);
+# if defined(SSL_OP_ALLOW_CLIENT_RENEGOTIATION)
+    SSL_CTX_set_options(ctx, SSL_OP_ALLOW_CLIENT_RENEGOTIATION);
+# endif /* SSL_OP_ALLOW_CLIENT_RENEGOTIATION */
   }
-#endif
+#endif /* OpenSSL 0.9.8l and later */
 
 #if defined(SSL_OP_CIPHER_SERVER_PREFERENCE)
   if (tls_use_server_cipher_preference == TRUE) {
