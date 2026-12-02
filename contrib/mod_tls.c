@@ -4402,12 +4402,13 @@ static int tls_sni_cb(SSL *ssl, int *alert_desc, void *user_data) {
     return SSL_TLSEXT_ERR_OK;
   }
 
-  if (session.user != NULL) {
-    /* If the client has already authenticated, ignore this SNI.  This could
-     * happen, for example, during server-initiated TLS 1.2 renegotiations.
+  if (tls_flags & TLS_SESS_ON_CTRL) {
+    /* If the client already has a TLS session on the control connection,
+     * ignore this SNI.  This could happen, for example,
+     * during server-initiated TLS 1.2 renegotiations.
      */
     pr_trace_msg(trace_channel, 5,
-      "client sent SNI '%s', ignoring because client has already authenticated",
+      "client sent SNI '%s', ignoring because client has already TLS session",
       server_name);
     return SSL_TLSEXT_ERR_OK;
   }
