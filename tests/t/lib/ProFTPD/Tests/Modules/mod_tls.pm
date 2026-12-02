@@ -132,7 +132,7 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
-  tls_sni_after_auth => {
+  tls_sni_after_handshake => {
     order => ++$order,
     test_class => [qw(bug forking)],
   },
@@ -4055,7 +4055,7 @@ EOC
   test_cleanup($setup->{log_file}, $ex);
 }
 
-sub tls_sni_after_auth {
+sub tls_sni_after_handshake {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
   my $setup = test_setup($tmpdir, 'tls');
@@ -4235,7 +4235,7 @@ EOC
           print STDERR "# $line\n";
         }
 
-        if ($line =~ /client sent SNI .*?, ignoring because client has already authenticated/) {
+        if ($line =~ /client sent SNI .*?, ignoring because client has already TLS session/) {
           $ok = 1;
           last;
         }
