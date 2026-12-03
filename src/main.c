@@ -976,11 +976,25 @@ static void cmd_loop(server_rec *server, conn_t *c) {
           cmd->protocol);
       }
 
-      pr_cmd_dispatch(cmd);
-      destroy_pool(cmd->pool);
-      session.curr_cmd = NULL;
-      session.curr_cmd_id = 0;
-      session.curr_cmd_rec = NULL;
+      /* Internally, ProFTPD uses underscores, for reuse of existing dispatch
+       * machinery, for commands like OPTS or SITE.  However, such underscores
+       * are illegal for valid FTP commands.  So if we see them from the
+       * client, reject them here.
+       */
+      if (strchr(cmd->argv[0], '_') == NULL) {
+        pr_cmd_dispatch(cmd);
+        destroy_pool(cmd->pool);
+        session.curr_cmd = NULL;
+        session.curr_cmd_id = 0;
+        session.curr_cmd_rec = NULL;
+
+      } else {
+        pr_log_pri(PR_LOG_INFO,
+          "client sent illegal FTP command '%s', ignoring",
+          (char *) cmd->argv[0]);
+        pr_event_generate("core.invalid-command", NULL);
+        pr_response_send(R_500, _("Invalid command: try being more creative"));
+      }
 
     } else {
       pr_event_generate("core.invalid-command", NULL);
