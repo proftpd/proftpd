@@ -6,6 +6,7 @@ use strict;
 
 use File::Spec;
 use IO::Handle;
+use IO::Socket::INET;
 
 use ProFTPD::TestSuite::FTP;
 use ProFTPD::TestSuite::Utils qw(:auth :config :running :test :testsuite);
@@ -56,6 +57,11 @@ my $TESTS = {
   },
 
   opts_mlst_limit_before_login => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  opts_mlst_underscored_cmd_fails => {
     order => ++$order,
     test_class => [qw(bug forking)],
   },
@@ -877,6 +883,135 @@ EOC
       $expected = 'OPTS MLST: Permission denied';
       $self->assert($expected eq $resp_msg,
         test_msg("Expected response message '$expected', got '$resp_msg'"));
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup->{log_file}, $ex);
+}
+
+sub opts_mlst_underscored_cmd_fails {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cmds');
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'command:10 directory:10 response:10',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $opts_args = 'MLST UNIX.owner;UNIX.ownername;UNIX.group;UNIX.mode;';
+
+      my $client = IO::Socket::INET->new(
+        PeerHost => '127.0.0.1',
+        PeerPort => $port,
+        Proto => 'tcp',
+        TYPE => SOCK_STREAM,
+        Timeout => 5,
+      );
+      unless ($client) {
+        die("Can't connect to server: $!");
+      }
+
+      # Read the banner
+      my $banner = <$client>;
+      chomp($banner);
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Received banner: $banner\n";
+      }
+
+      my $expected = '^220';
+      $self->assert(qr/$expected/, $banner,
+        test_msg("Expected response '$expected', got '$banner'"));
+
+      # Send our illegal FTP command
+      my $cmd = "OPTS_MLST UNIX.owner;UNIX.ownername;UNIX.group;UNIX.mode;\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Sending command: $cmd";
+      }
+
+      $client->print($cmd);
+      $client->flush();
+
+      my $resp = <$client>;
+      chomp($resp);
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Received response: $resp\n";
+      }
+
+      $expected = '^500 Invalid command';
+      $self->assert(qr/$expected/, $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "QUIT\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Sending command: $cmd";
+      }
+
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      chomp($resp);
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Received response: $resp\n";
+      }
+
+      $expected = '^221 Goodbye';
+      $self->assert(qr/$expected/, $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
     };
     if ($@) {
       $ex = $@;
