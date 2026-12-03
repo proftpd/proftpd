@@ -430,7 +430,7 @@ my $TESTS = {
     test_class => [qw(forking)],
   },
 
-  tls_opts_allow_dot_login_with_sni_config_mismatch => {
+  tls_opts_allow_dot_login_with_sni_config_mismatch_unverified_client_cert => {
     order => ++$order,
     test_class => [qw(bug forking)],
   },
@@ -500,7 +500,7 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
-  tls_config_tlsusername_with_sni_config_mismatch => {
+  tls_config_tlsusername_with_sni_config_mismatch_unverified_client_cert => {
     order => ++$order,
     test_class => [qw(bug forking)],
   },
@@ -12909,7 +12909,7 @@ sub tls_opts_allow_dot_login_mismatch {
   test_cleanup($setup, $ex);
 }
 
-sub tls_opts_allow_dot_login_with_sni_config_mismatch {
+sub tls_opts_allow_dot_login_with_sni_config_mismatch_unverified_client_cert {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
   my $setup = test_setup($tmpdir, 'tls');
@@ -14436,7 +14436,7 @@ sub tls_config_tlsusername_bug3899 {
   test_cleanup($setup, $ex);
 }
 
-sub tls_config_tlsusername_with_sni_config_mismatch {
+sub tls_config_tlsusername_with_sni_config_mismatch_unverified_client_cert {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
 
