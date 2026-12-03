@@ -12179,8 +12179,65 @@ static unsigned int tls_lookup_psk(SSL *ssl, const char *identity,
     "found PSK (%d bytes) for identity '%s'", res, identity);
   return res;
 }
-
 #endif /* PSK_MAX_PSK_LEN */
+
+static void tls_use_sni_server(pool *p) {
+  const char *sni = NULL;
+  server_rec *named_server = NULL;
+  cmd_rec *host_cmd = NULL;
+  pool *tmp_pool = NULL;
+
+  /* We are specifically looking for SNI provided by the client during
+   * a successful AUTH TLS handshake.
+   */
+  if (session.rfc2228_mech == NULL ||
+      strcmp(session.rfc2228_mech, "TLS") != 0) {
+    return;
+  }
+
+  sni = pr_table_get(session.notes, "mod_tls.sni", NULL);
+  if (sni == NULL) {
+    /* No SNI provided. */
+    return;
+  }
+
+  if (tls_opts & TLS_OPT_IGNORE_SNI) {
+    return;
+  }
+
+  named_server = pr_namebind_get_server(sni, main_server->addr,
+    session.c->local_port);
+  if (named_server == NULL) {
+    pr_trace_msg(trace_channel, 5,
+      "client sent SNI '%s', but no matching host found", sni);
+    return;
+  }
+
+  if (named_server == main_server) {
+    return;
+  }
+
+  /* Set a session flag indicating that the main_server pointer changed. */
+  pr_log_debug(DEBUG0,
+    "Changing to server '%s' (ServerAlias %s) due to TLS SNI",
+    named_server->ServerName, sni);
+  session.prev_server = main_server;
+  main_server = named_server;
+
+  pr_event_generate("core.session-reinit", named_server);
+
+  /* Now we need to inform the modules of the changed config, to let them
+   * do their checks.
+   */
+
+  tmp_pool = make_sub_pool(p);
+  host_cmd = pr_cmd_alloc(tmp_pool, 2, pstrdup(tmp_pool, C_HOST), sni, NULL);
+  pr_cmd_dispatch_phase(host_cmd, POST_CMD, 0);
+  pr_cmd_dispatch_phase(host_cmd, LOG_CMD, 0);
+  destroy_pool(tmp_pool);
+
+  pr_response_clear(&resp_list);
+}
 
 /* NetIO callbacks
  */
@@ -13340,63 +13397,11 @@ MODRET tls_pbsz(cmd_rec *cmd) {
 }
 
 MODRET tls_post_auth(cmd_rec *cmd) {
-  const char *sni = NULL;
-  server_rec *named_server = NULL;
-  cmd_rec *host_cmd = NULL;
-
   if (tls_engine == FALSE) {
     return PR_DECLINED(cmd);
   }
 
-  /* We are specifically looking for SNI provided by the client during
-   * a successful AUTH TLS handshake.
-   */
-  if (session.rfc2228_mech == NULL ||
-      strncmp(session.rfc2228_mech, "TLS", 4) != 0) {
-    return PR_DECLINED(cmd);
-  }
-
-  sni = pr_table_get(session.notes, "mod_tls.sni", NULL);
-  if (sni == NULL) {
-    /* No SNI provided. */
-    return PR_DECLINED(cmd);
-  }
-
-  if (tls_opts & TLS_OPT_IGNORE_SNI) {
-    return PR_DECLINED(cmd);
-  }
-
-  named_server = pr_namebind_get_server(sni, main_server->addr,
-    session.c->local_port);
-  if (named_server == NULL) {
-    pr_trace_msg(trace_channel, 5,
-      "client sent SNI '%s', but no matching host found", sni);
-    return PR_DECLINED(cmd);
-  }
-
-  if (named_server == main_server) {
-    return PR_DECLINED(cmd);
-  }
-
-  /* Set a session flag indicating that the main_server pointer changed. */
-  pr_log_debug(DEBUG0,
-    "Changing to server '%s' (ServerAlias %s) due to TLS SNI",
-    named_server->ServerName, sni);
-  session.prev_server = main_server;
-  main_server = named_server;
-
-  pr_event_generate("core.session-reinit", named_server);
-
-  /* Now we need to inform the modules of the changed config, to let them
-   * do their checks.
-   */
-
-  host_cmd = pr_cmd_alloc(cmd->tmp_pool, 2, pstrdup(cmd->tmp_pool, C_HOST), sni,
-    NULL);
-  pr_cmd_dispatch_phase(host_cmd, POST_CMD, 0);
-  pr_cmd_dispatch_phase(host_cmd, LOG_CMD, 0);
-  pr_response_clear(&resp_list);
-
+  tls_use_sni_server(cmd->tmp_pool);
   return PR_DECLINED(cmd);
 }
 
@@ -19056,7 +19061,7 @@ static int tls_init(void) {
 }
 
 static int tls_sess_init(void) {
-  int res = 0;
+  int res = 0, start_handshake = FALSE;
   unsigned char *tmp = NULL;
   config_rec *c = NULL;
 
@@ -19272,6 +19277,21 @@ static int tls_sess_init(void) {
   pr_help_add(C_PROT, _("<sp> protection code"), TRUE);
 
   if (tls_opts & TLS_OPT_USE_IMPLICIT_SSL) {
+    start_handshake = TRUE;
+
+    /* We might be in the scenario where an implicit FTPS connection used
+     * SNI to switch to a different vhost, and we are being initialized again.
+     * If that is the csae, then we do not want to do a TLS handshake now.
+     */
+    if (ctrl_ssl != NULL) {
+      pr_trace_msg(trace_channel, 19, "%s",
+        "implicit FTPS handshake already completed, ignoring UseImplicitSSL "
+        "TLSOption now");
+      start_handshake = FALSE;
+    }
+  }
+
+  if (start_handshake == TRUE) {
     uint64_t start_ms = 0;
 
     tls_log("%s", "TLSOption UseImplicitSSL in effect, starting SSL/TLS "
@@ -19315,6 +19335,8 @@ static int tls_sess_init(void) {
 
     pr_session_set_protocol("ftps");
     session.rfc2228_mech = "TLS";
+
+    tls_use_sni_server(session.pool);
   }
 
   return 0;
