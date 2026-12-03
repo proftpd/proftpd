@@ -302,6 +302,11 @@ my $TESTS = {
     test_class => [qw(bug forking rootprivs)],
   },
 
+  tls_implicit_ssl_with_sni => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
   tls_ccc_list_bug3465 => {
     order => ++$order,
     test_class => [qw(bug forking)],
@@ -8877,6 +8882,230 @@ sub tls_implicit_ssl_bug3437 {
       }
 
       $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_implicit_ssl_with_sni {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $cert_file = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_file = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'binding:20 tls:20',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSRSACertificateFile $cert_file
+    TLSCACertificateFile $ca_file
+    TLSOptions EnableDiags
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+
+  # We want this to be the first config used for the TLS handshake
+  DefaultServer on
+
+  <Limit LOGIN>
+    DenyUser $setup->{user}
+  </Limit>
+
+  <IfModule mod_tls.c>
+    TLSOptions EnableDiags UseImplicitSSL
+  </IfModule>
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  # For future reference, setting "TLSVerifyClient on" in this vhost
+  # WILL cause the implicit TLS handshake to fail, as mod_tls will see
+  # the lack of client cert and fail the handshake properly.
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # Since Net::FTPSSL 0.42 has a bug with its implicit FTPS support,
+      # we'll do this manually using IO::Socket::SSL.
+
+      my $client_opts = {
+        PeerAddr => '127.0.0.1',
+        PeerPort => $port,
+        Timeout => 10,
+
+        SSL_hostname => $host,
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_NONE(),
+        SSL_verifycn_scheme => 'none',
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $IO::Socket::SSL::DEBUG = 2;
+      }
+
+      my $client = IO::Socket::SSL->new(%$client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      # Read the banner
+      my $banner = <$client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received banner: $banner";
+      }
+
+      my $cmd = "USER $setup->{user}\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      my $resp = <$client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      my $expected = "331 Password required for $setup->{user}\r\n";
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "PASS $setup->{passwd}\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: PASS ...\n";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      # If the SNI has properly changed the vhost, authentication should
+      # succeed.
+      $expected = "230 User $setup->{user} logged in\r\n";
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "QUIT\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      $expected = "221 Goodbye.\r\n";
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
     };
     if ($@) {
       $ex = $@;
