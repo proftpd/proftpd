@@ -1049,6 +1049,9 @@ static void tls_reset_state(void) {
      defined(TLS1_3_VERSION)
   tlsv13_cipher_suite = NULL;
 # endif /* TLS1_3_VERSION */
+  tls_ca_file = NULL;
+  tls_ca_path = NULL;
+  tls_ca_chain = NULL;
   tls_crl_file = NULL;
   tls_crl_path = NULL;
 # if defined(PR_USE_OPENSSL_ENGINE)
@@ -12186,6 +12189,7 @@ static void tls_use_sni_server(pool *p) {
   server_rec *named_server = NULL;
   cmd_rec *host_cmd = NULL;
   pool *tmp_pool = NULL;
+  X509_STORE *cert_store = NULL;
 
   /* We are specifically looking for SNI provided by the client during
    * a successful AUTH TLS handshake.
@@ -12237,6 +12241,27 @@ static void tls_use_sni_server(pool *p) {
   destroy_pool(tmp_pool);
 
   pr_response_clear(&resp_list);
+
+  /* Make sure we reset our state for the new SNI-named vhost settings. */
+  tls_reset_state();
+
+  /* We know that at this point, we have a TLS session on the control
+   * connection; make sure the reset flags reflect this.
+   */
+  tls_engine = TRUE;
+  tls_flags |= TLS_SESS_ON_CTRL;
+  tls_ctrl_need_init_handshake = FALSE;
+
+  /* Allocate an entirely new cert store, in case the new vhost uses
+   * different CAs, CRLs, etc.
+   */
+  cert_store = X509_STORE_new();
+  SSL_CTX_set_cert_store(ssl_ctx, cert_store);
+
+  if (tls_sess_init() < 0) {
+    pr_session_disconnect(&tls_module, PR_SESS_DISCONNECT_SESSION_INIT_FAILED,
+      NULL);
+  }
 }
 
 /* NetIO callbacks
@@ -15823,15 +15848,9 @@ static void tls_sess_reinit_ev(const void *event_data, void *user_data) {
 
   tls_reset_state();
 
-/* XXX How to indicate, to sess_init. to NOT re-register the following event
- * listeners?
- *
- *
- * XXX How to indicate, to sess_init, to NOT re-add the pr_feat_add TLS
- * features.  Same for TLS HELP stuff.
- * ANSWER: Add unit tests for Feature API, Help API for adding duplicates;
- * ensure APIs detect and ignore such duplicates.
- */
+  /* XXX How to indicate, to sess_init. to NOT re-register the following event
+   * listeners?
+   */
 
   res = tls_sess_init();
   if (res < 0) {
