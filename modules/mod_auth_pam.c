@@ -292,6 +292,10 @@ MODRET pam_auth(cmd_rec *cmd) {
     pr_trace_msg(trace_channel, 1,
       "user name '%s' exceeds maximum login length %u, declining",
       (char *) cmd->argv[0], MAXLOGNAME);
+
+    if (pam_authoritative == TRUE) {
+      return PR_ERROR_INT(cmd, PR_AUTH_ERROR);
+    }
     return PR_DECLINED(cmd);
   }
 #endif
