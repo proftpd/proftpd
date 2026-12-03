@@ -4796,7 +4796,7 @@ MODRET core_help(cmd_rec *cmd) {
 }
 
 MODRET core_host(cmd_rec *cmd) {
-  const char *local_ipstr;
+  const char *local_ipstr, *sni = NULL;
   char *host;
   size_t hostlen;
   server_rec *named_server;
@@ -4844,20 +4844,41 @@ MODRET core_host(cmd_rec *cmd) {
    * successfully authenticates in that time.
    */
 
-  /* If the user has already authenticated or negotiated a RFC2228 mechanism,
+  sni = pr_table_get(session.notes, "mod_tls.sni", NULL);
+
+  /* If the user has already authenticated or negotiated an RFC2228 mechanism,
    * then the HOST command is too late.
    */
-  if (session.rfc2228_mech != NULL &&
-      pr_table_get(session.notes, "mod_tls.sni", NULL) == NULL) {
-    pr_log_debug(DEBUG0, "HOST '%s' command received after client has "
-      "requested RFC2228 protection (%s), refusing HOST command",
-      (char *) cmd->argv[1], session.rfc2228_mech);
+  if (session.rfc2228_mech != NULL) {
+    if (sni == NULL) {
+      pr_log_debug(DEBUG0, "HOST '%s' command received after client has "
+        "requested RFC2228 protection (%s), refusing HOST command",
+        (char *) cmd->argv[1], session.rfc2228_mech);
 
-    pr_response_add_err(R_503, _("Bad sequence of commands"));
+      pr_response_add_err(R_503, _("Bad sequence of commands"));
 
-    pr_cmd_set_errno(cmd, EPERM);
-    errno = EPERM;
-    return PR_ERROR(cmd);
+      pr_cmd_set_errno(cmd, EPERM);
+      errno = EPERM;
+      return PR_ERROR(cmd);
+    }
+
+    /* Otherwise, if the user has authenticated or negotiated an RFC2228
+     * mechanism, AND the mechanism is (most likely) TLS, AND an SNI was
+     * provided, that SNI MUST match this HOST command.
+     */
+    if (strcmp(session.rfc2228_mech, "TLS") == 0) {
+      host = cmd->argv[1];
+
+      if (strcasecmp(sni, host) != 0) {
+        pr_log_debug(DEBUG5,
+          "HOST '%s' does not match TLS SNI '%s', ignoring HOST", host, sni);
+        pr_response_add_err(R_504, _("%s: Unknown hostname provided"), host);
+
+        pr_cmd_set_errno(cmd, EPERM);
+        errno = EPERM;
+        return PR_ERROR(cmd);
+      }
+    }
   }
 
   host = cmd->argv[1];
@@ -5014,13 +5035,11 @@ MODRET core_host(cmd_rec *cmd) {
 
   if (session.rfc2228_mech != NULL &&
       strcmp(session.rfc2228_mech, "TLS") == 0) {
-    const char *sni = NULL;
 
     /* If the TLS client used the SNI extension, ensure that the SNI name
      * matches the HOST name, per RFC 7151, Section 3.2.2.  Otherwise, we
      * reject the HOST command.
      */
-    sni = pr_table_get(session.notes, "mod_tls.sni", NULL);
     if (sni != NULL) {
       if (strcasecmp(sni, host) != 0) {
         pr_log_debug(DEBUG0, "HOST '%s' requested, but client connected via "
