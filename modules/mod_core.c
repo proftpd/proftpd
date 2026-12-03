@@ -6552,7 +6552,7 @@ MODRET core_feat(cmd_rec *cmd) {
 MODRET core_opts(cmd_rec *cmd) {
   register unsigned int i;
   int res;
-  char *arg = "";
+  char *arg = "", *cwd = NULL;
   cmd_rec *subcmd;
 
   CHECK_CMD_MIN_ARGS(cmd, 2);
@@ -6577,7 +6577,17 @@ MODRET core_opts(cmd_rec *cmd) {
   subcmd->argv[0] = pstrcat(cmd->tmp_pool, "OPTS_", cmd->argv[1], NULL);
   subcmd->group = cmd->group;
 
-  if (!dir_check(cmd->tmp_pool, subcmd, subcmd->group, session.vwd, NULL)) {
+  /* We might be handling this command prior to authentication, in which
+   * case the session.vwd value will not be as expected.
+   */
+  if (strlen(session.vwd) > 0) {
+    cwd = session.vwd;
+
+  } else {
+    cwd = "/";
+  }
+
+  if (!dir_check(cmd->tmp_pool, subcmd, subcmd->group, cwd, NULL)) {
     int xerrno = EACCES;
 
     pr_log_debug(DEBUG7, "OPTS %s denied by <Limit> configuration",
