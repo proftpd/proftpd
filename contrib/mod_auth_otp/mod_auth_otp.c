@@ -651,6 +651,7 @@ MODRET auth_otp_chkpass(cmd_rec *cmd) {
   register unsigned int i;
   const char *real_otp, *user, *user_otp;
   size_t otp_len = 0;
+  int authoritative = FALSE;
 
   if (auth_otp_engine == FALSE) {
     return PR_DECLINED(cmd);
@@ -666,6 +667,10 @@ MODRET auth_otp_chkpass(cmd_rec *cmd) {
     return PR_DECLINED(cmd);
   }
 
+  if (auth_otp_authtab[0].auth_flags & PR_AUTH_FL_REQUIRED) {
+    authoritative = TRUE;
+  }
+
   /* We should only be comparing OTP codes, and not any other kind of text;
    * other auth modules can handle other text; see Issue #2503.
    */
@@ -674,6 +679,11 @@ MODRET auth_otp_chkpass(cmd_rec *cmd) {
     pr_trace_msg(trace_channel, 19,
       "client provided non-OTP credential (%lu bytes rather than expected 6), "
       "declining", (unsigned long) otp_len);
+
+    if (authoritative == TRUE) {
+      return PR_ERROR_INT(cmd, PR_AUTH_BADPWD);
+    }
+
     return PR_DECLINED(cmd);
   }
 
@@ -685,6 +695,11 @@ MODRET auth_otp_chkpass(cmd_rec *cmd) {
       pr_trace_msg(trace_channel, 19, "%s",
         "client provided non-OTP credential (found non-digit character), "
         "declining");
+
+      if (authoritative == TRUE) {
+        return PR_ERROR_INT(cmd, PR_AUTH_BADPWD);
+      }
+
       return PR_DECLINED(cmd);
     }
   }
@@ -693,6 +708,11 @@ MODRET auth_otp_chkpass(cmd_rec *cmd) {
   if (otp_len != AUTH_OTP_CODE_LEN) {
     pr_trace_msg(trace_channel, 21, "%s",
       "actual credential is non-OTP text, declining");
+
+    if (authoritative == TRUE) {
+      return PR_ERROR_INT(cmd, PR_AUTH_BADPWD);
+    }
+
     return PR_DECLINED(cmd);
   }
 
@@ -703,6 +723,11 @@ MODRET auth_otp_chkpass(cmd_rec *cmd) {
     if (!PR_ISDIGIT(user_otp[i])) {
       pr_trace_msg(trace_channel, 21, "%s",
         "actual credential is non-OTP text, declining");
+
+      if (authoritative == TRUE) {
+        return PR_ERROR_INT(cmd, PR_AUTH_BADPWD);
+      }
+
       return PR_DECLINED(cmd);
     }
   }
@@ -748,6 +773,10 @@ MODRET auth_otp_chkpass(cmd_rec *cmd) {
 
     default:
       break;
+  }
+
+  if (authoritative == TRUE) {
+    return PR_ERROR_INT(cmd, PR_AUTH_BADPWD);
   }
 
   return PR_DECLINED(cmd);
