@@ -775,6 +775,20 @@ static int fxp_get_v3_open_flags(uint32_t flags) {
     res = O_WRONLY|O_APPEND;
   }
 
+  if (res == O_RDONLY &&
+      (flags & (SSH2_FXF_CREAT|SSH2_FXF_TRUNC))) {
+    /* Creating or truncating the file is a write, even if the client only
+     * asked for read access; make sure the request is treated (and checked)
+     * as one.  Keep the read access, if it was requested.
+     */
+    if (flags & SSH2_FXF_READ) {
+      res = O_RDWR;
+
+    } else {
+      res = O_WRONLY;
+    }
+  }
+
   if (flags & SSH2_FXF_CREAT) {
     res |= O_CREAT;
 
@@ -1028,6 +1042,18 @@ static int fxp_get_v5_open_flags(uint32_t desired_access, uint32_t flags) {
 
   switch (base_flag) {
     case SSH2_FXF_CREATE_NEW:
+      if (res == O_RDONLY) {
+        /* Creating the file is a write.  Keep the read access, if it was
+         * requested.
+         */
+        if ((desired_access & SSH2_FXF_WANT_READ_DATA) ||
+            (desired_access & SSH2_FXF_WANT_READ_ATTRIBUTES)) {
+          res = O_RDWR;
+
+        } else {
+          res = O_WRONLY;
+        }
+      }
       res |= O_CREAT|O_EXCL;
       break;
 
@@ -1043,6 +1069,18 @@ static int fxp_get_v5_open_flags(uint32_t desired_access, uint32_t flags) {
       break;
 
     case SSH2_FXF_OPEN_OR_CREATE:
+      if (res == O_RDONLY) {
+        /* Creating the file is a write.  Keep the read access, if it was
+         * requested.
+         */
+        if ((desired_access & SSH2_FXF_WANT_READ_DATA) ||
+            (desired_access & SSH2_FXF_WANT_READ_ATTRIBUTES)) {
+          res = O_RDWR;
+
+        } else {
+          res = O_WRONLY;
+        }
+      }
       res |= O_CREAT;
       break;
 
