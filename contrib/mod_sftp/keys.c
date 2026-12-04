@@ -1354,7 +1354,8 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
     }
 
   } else if (strcmp(pkey_type, "ssh-dss") == 0 ||
-             strcmp(pkey_type, "ssh-dss-cert") == 0) {
+             strcmp(pkey_type, "ssh-dss-cert") == 0 ||
+             strcmp(pkey_type, "ssh-dss-cert-v01@openssh.com") == 0) {
 #if !defined(OPENSSL_NO_DSA)
     DSA *dsa;
     const BIGNUM *dsa_p, *dsa_q, *dsa_g, *dsa_pub_key, *dsa_priv_key = NULL;
@@ -1362,7 +1363,8 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
     /* If we have an SSH DSA certificate, we need to read/skip the nonce
      * here.
      */
-    if (strcmp(pkey_type, "ssh-dss-cert") == 0) {
+    if (strcmp(pkey_type, "ssh-dss-cert") == 0 ||
+        strcmp(pkey_type, "ssh-dss-cert-v01@openssh.com") == 0) {
       res = sftp_certs_read_nonce(p, pkey_data, pkey_datalen, pkey_type, NULL);
       if (res == 0) {
         pr_trace_msg(trace_channel, 19,
@@ -8376,7 +8378,8 @@ int sftp_keys_verify_signed_data(pool *p, const char *pubkey_algo,
 #if !defined(OPENSSL_NO_DSA)
   } else if (strcmp(sig_type, "ssh-dss") == 0) {
     if (strcmp(pubkey_algo, sig_type) != 0 &&
-        strcmp(pubkey_algo, "ssh-dss-cert") != 0) {
+        strcmp(pubkey_algo, "ssh-dss-cert") != 0 &&
+        strcmp(pubkey_algo, "ssh-dss-cert-v01@openssh.com") != 0) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
         "unable to verify signed data: signature type '%s' does not match "
         "publickey algorithm '%s'", sig_type, pubkey_algo);
