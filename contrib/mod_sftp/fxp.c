@@ -704,7 +704,18 @@ static void fxp_trace_v3_open_flags(pool *p, uint32_t flags) {
     return;
   }
 
-  if (flags & SSH2_FXF_READ) {
+  /* Interestingly, some SFTP clients do not actually send the FXF_READ bit.
+   * Things Just Work(tm) because when mapping these flags to open(2) flags,
+   * we start with a value of zero, which coincidentally IS the defined
+   * value for O_RDONLY.
+   *
+   * For tracing purposes, then, if we explicitly see neither FXF_READ or
+   * FXF_WRITE, assume an implied FXF_READ.
+   */
+
+  if ((flags & SSH2_FXF_READ) ||
+      (!(flags & SSH2_FXF_READ) &&
+       !(flags & SSH2_FXF_WRITE))) {
     flags_str = pstrcat(p, flags_str, "FXF_READ", NULL);
   }
 
@@ -743,17 +754,18 @@ static void fxp_trace_v3_open_flags(pool *p, uint32_t flags) {
 
 /* Map the FXP_OPEN flags to POSIX flags. */
 static int fxp_get_v3_open_flags(uint32_t flags) {
-  int res = 0;
+  /* Assume that the desired flag is read-only by default. */
+  int res = O_RDONLY;
 
   if (flags & SSH2_FXF_READ) {
     if (flags & SSH2_FXF_WRITE) {
       res = O_RDWR;
 
-#ifdef O_APPEND
+#if defined(O_APPEND)
       if (flags & SSH2_FXF_APPEND) {
         res |= O_APPEND;
       }
-#endif
+#endif /* O_APPEND */
 
     } else {
       res = O_RDONLY;
@@ -762,33 +774,72 @@ static int fxp_get_v3_open_flags(uint32_t flags) {
   } else if (flags & SSH2_FXF_WRITE) {
     res = O_WRONLY;
 
-#ifdef O_APPEND
+#if defined(O_APPEND)
     if (flags & SSH2_FXF_APPEND) {
       res |= O_APPEND;
     }
-#endif
+#endif /* O_APPEND */
 
   } else if (flags & SSH2_FXF_APPEND) {
-    /* Assume FXF_WRITE, since the client didn't explicitly provide either
-     * FXF_READ or FXF_WRITE.
+    /* Assume read/write, since the client didn't explicitly provide either
+     * FXF_READ or FXF_WRITE, yet it wants to do an append.
      */
-    res = O_WRONLY|O_APPEND;
+    res = O_RDWR|O_APPEND;
   }
 
-  if (flags & SSH2_FXF_CREAT) {
-    res |= O_CREAT;
+  if (flags & SSH2_FXF_WRITE) {
+    if (flags & SSH2_FXF_CREAT) {
+      res |= O_CREAT;
 
-    /* Since the behavior of open(2) when O_EXCL is set and O_CREAT is not
-     * set is undefined, we avoid that situation, and only check for the
-     * FXF_EXCL SSH flag if the FXF_CREAT flag is set.
-     */
-    if (flags & SSH2_FXF_EXCL) {
-      res |= O_EXCL;
+      /* Since the behavior of open(2) when O_EXCL is set and O_CREAT is not
+       * set is undefined, we avoid that situation, and only check for the
+       * FXF_EXCL SSH flag if the FXF_CREAT flag is set.
+       */
+      if (flags & SSH2_FXF_EXCL) {
+        res |= O_EXCL;
+      }
     }
-  }
 
-  if (flags & SSH2_FXF_TRUNC) {
-    res |= O_TRUNC;
+    if (flags & SSH2_FXF_TRUNC) {
+      res |= O_TRUNC;
+    }
+
+  } else {
+    /* If we see flags that indicate modifications, such as O_CREAT or
+     * O_TRUNC, for a seeming read-only OPEN, treat it as a write.  This
+     * is what we do already for v5+ OPEN flags.
+     *
+     * Otherwise, it makes no sense to only a read a file that might not
+     * exist, or to read a file that is truncated first.
+     */
+
+    if ((flags & SSH2_FXF_APPEND) ||
+        (flags & SSH2_FXF_CREAT) ||
+        (flags & SSH2_FXF_TRUNC)) {
+      res = O_RDWR;
+    }
+
+    if (flags & SSH2_FXF_APPEND) {
+#if defined(O_APPEND)
+      res |= O_APPEND;
+#endif /* O_APPEND */
+    }
+
+    if (flags & SSH2_FXF_CREAT) {
+      res |= O_CREAT;
+
+      /* Since the behavior of open(2) when O_EXCL is set and O_CREAT is not
+       * set is undefined, we avoid that situation, and only check for the
+       * FXF_EXCL SSH flag if the FXF_CREAT flag is set.
+       */
+      if (flags & SSH2_FXF_EXCL) {
+        res |= O_EXCL;
+      }
+    }
+
+    if (flags & SSH2_FXF_TRUNC) {
+      res |= O_TRUNC;
+    }
   }
 
   return res;
@@ -996,13 +1047,13 @@ static int fxp_get_v5_open_flags(uint32_t desired_access, uint32_t flags) {
         (desired_access & SSH2_FXF_WANT_WRITE_ATTRIBUTES)) {
       res = O_RDWR;
 
-#ifdef O_APPEND
+#if defined(O_APPEND)
       if ((desired_access & SSH2_FXF_WANT_APPEND_DATA) &&
           ((flags & SSH2_FXF_ACCESS_APPEND_DATA) ||
            (flags & SSH2_FXF_ACCESS_APPEND_DATA_ATOMIC))) {
         res |= O_APPEND;
       }
-#endif
+#endif /* O_APPEND */
 
     } else {
       res = O_RDONLY;
@@ -1012,13 +1063,13 @@ static int fxp_get_v5_open_flags(uint32_t desired_access, uint32_t flags) {
              (desired_access & SSH2_FXF_WANT_WRITE_ATTRIBUTES)) {
     res = O_WRONLY;
 
-#ifdef O_APPEND
+#if defined(O_APPEND)
     if ((desired_access & SSH2_FXF_WANT_APPEND_DATA) &&
         ((flags & SSH2_FXF_ACCESS_APPEND_DATA) ||
          (flags & SSH2_FXF_ACCESS_APPEND_DATA_ATOMIC))) {
       res |= O_APPEND;
     }
-#endif
+#endif /* O_APPEND */
   }
 
   /* The flags value, in the case of v5 (and later) OPEN requests, has
@@ -1028,13 +1079,29 @@ static int fxp_get_v5_open_flags(uint32_t desired_access, uint32_t flags) {
 
   switch (base_flag) {
     case SSH2_FXF_CREATE_NEW:
+      if (res == O_RDONLY) {
+        /* Creating a file is a write. Keep the read access if requested. */
+        if ((desired_access & SSH2_FXF_WANT_READ_DATA) ||
+            (desired_access & SSH2_FXF_WANT_READ_ATTRIBUTES)) {
+          res = O_RDWR;
+
+        } else {
+          res = O_WRONLY;
+        }
+      }
       res |= O_CREAT|O_EXCL;
       break;
 
     case SSH2_FXF_CREATE_TRUNCATE:
       if (res == O_RDONLY) {
         /* A truncate is a write. */
-        res = O_WRONLY;
+        if ((desired_access & SSH2_FXF_WANT_READ_DATA) ||
+            (desired_access & SSH2_FXF_WANT_READ_ATTRIBUTES)) {
+          res = O_RDWR;
+
+        } else {
+          res = O_WRONLY;
+        }
       }
       res |= O_CREAT|O_TRUNC;
       break;
@@ -1043,13 +1110,29 @@ static int fxp_get_v5_open_flags(uint32_t desired_access, uint32_t flags) {
       break;
 
     case SSH2_FXF_OPEN_OR_CREATE:
+      if (res == O_RDONLY) {
+        /* Creating a file is a write. */
+        if ((desired_access & SSH2_FXF_WANT_READ_DATA) ||
+            (desired_access & SSH2_FXF_WANT_READ_ATTRIBUTES)) {
+          res = O_RDWR;
+
+        } else {
+          res = O_WRONLY;
+        }
+      }
       res |= O_CREAT;
       break;
 
     case SSH2_FXF_TRUNCATE_EXISTING:
       if (res == O_RDONLY) {
         /* A truncate is a write. */
-        res = O_WRONLY;
+        if ((desired_access & SSH2_FXF_WANT_READ_DATA) ||
+            (desired_access & SSH2_FXF_WANT_READ_ATTRIBUTES)) {
+          res = O_RDWR;
+
+        } else {
+          res = O_WRONLY;
+        }
       }
       res |= O_TRUNC;
       break;
