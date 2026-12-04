@@ -47,6 +47,7 @@ static unsigned char auth_use_lastlog = FALSE;
 static unsigned char mkhome = FALSE;
 static unsigned char authenticated_without_pass = FALSE;
 static int TimeoutLogin = PR_TUNABLE_TIMEOUTLOGIN;
+static int timeout_login_timer_id = -1;
 static int logged_in = FALSE;
 static int auth_anon_allow_robots = FALSE;
 static int auth_anon_allow_robots_enabled = FALSE;
@@ -180,8 +181,6 @@ static void auth_sess_reinit_ev(const void *event_data, void *user_data) {
   pr_event_unregister(&auth_module, "core.exit", auth_exit_ev);
   pr_event_unregister(&auth_module, "core.session-reinit", auth_sess_reinit_ev);
 
-  pr_timer_remove(PR_TIMER_LOGIN, &auth_module);
-
   /* Reset any MaxPasswordSize setting. */
   (void) pr_auth_set_max_password_len(session.pool, 0);
 
@@ -238,10 +237,18 @@ static int auth_sess_init(void) {
   }
 
   /* Start the login timer */
-  if (TimeoutLogin) {
-    pr_timer_remove(PR_TIMER_LOGIN, &auth_module);
-    pr_timer_add(TimeoutLogin, PR_TIMER_LOGIN, &auth_module,
-      auth_login_timeout_cb, "TimeoutLogin");
+  if (TimeoutLogin > 0) {
+    /* If we already have a timer registered for TimeoutLogin, leave it alone;
+     * we do NOT want to remove that existing timer, otherwise a client
+     * sending continuous (and valid) HOST commands could delay that
+     * timer indefinitely.
+     */
+
+    if (timeout_login_timer_id < 0) {
+      pr_timer_remove(PR_TIMER_LOGIN, &auth_module);
+      timeout_login_timer_id = pr_timer_add(TimeoutLogin, PR_TIMER_LOGIN,
+        &auth_module, auth_login_timeout_cb, "TimeoutLogin");
+    }
   }
 
   if (auth_client_connected == FALSE) {
