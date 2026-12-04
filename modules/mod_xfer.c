@@ -2406,8 +2406,42 @@ MODRET xfer_stor(cmd_rec *cmd) {
     return PR_ERROR(cmd);
   }
 
-  if (session.xfer.path &&
-      session.xfer.path_hidden) {
+  if (session.xfer.path != NULL &&
+      session.xfer.path_hidden != NULL) {
+    unsigned char *allow_overwrite = NULL;
+
+    allow_overwrite = get_param_ptr(CURRENT_CONF, "AllowOverwrite", FALSE);
+
+    /* There is a possible race here, where two different clients are writing
+     * to the same target path, but using two different HiddenStores.  If
+     * AllowOverwrite permission is not present, the first client finishing
+     * their upload should win; the later clients should not have their
+     * HiddenStores renamed over the top of the first file, as that would be
+     * an overwrite.
+     */
+    if ((allow_overwrite == NULL ||
+        *allow_overwrite == FALSE) &&
+        exists2(cmd->tmp_pool, session.xfer.path)) {
+      xerrno = EEXIST;
+
+      pr_log_pri(PR_LOG_WARNING, "Rename of %s to %s failed: %s",
+        session.xfer.path_hidden, session.xfer.path, strerror(xerrno));
+
+      pr_response_add_err(R_550, _("%s: Rename of hidden file %s failed: %s"),
+        session.xfer.path, session.xfer.path_hidden, strerror(xerrno));
+
+      if (pr_fsio_unlink(session.xfer.path_hidden) < 0) {
+        if (errno != ENOENT) {
+          pr_log_debug(DEBUG0, "failed to delete HiddenStores file '%s': %s",
+            session.xfer.path_hidden, strerror(errno));
+        }
+      }
+
+      pr_cmd_set_errno(cmd, xerrno);
+      errno = xerrno;
+      return PR_ERROR(cmd);
+    }
+
     if (pr_fsio_rename(session.xfer.path_hidden, session.xfer.path) < 0) {
       xerrno = errno;
 
