@@ -4333,6 +4333,7 @@ MODRET sql_auth_getpwnam(cmd_rec *cmd) {
     return PR_DECLINED(cmd);
   }
 
+  sql_found_user_entry = TRUE;
   sql_log(DEBUG_FUNC, "%s", "<<< cmd_getpwnam");
   return mod_create_data(cmd, pw);
 }
@@ -4500,13 +4501,14 @@ MODRET sql_auth_check(cmd_rec *cmd) {
         sah->name);
 
       mr = (sah->cb)(cmd, plaintext, ciphertext);
-      if (!MODRET_ISERROR(mr)) {
+      if (MODRET_ISHANDLED(mr)) {
 	sql_log(DEBUG_AUTH, "'%s' SQLAuthType handler reports success",
           sah->name);
-	success = 1;
+	success = TRUE;
 	break;
+      }
 
-      } else {
+      if (MODRET_ISERROR(mr)) {
         if (MODRET_HASMSG(mr)) {
           const char *err_msg;
 
@@ -4522,7 +4524,7 @@ MODRET sql_auth_check(cmd_rec *cmd) {
     }
   }
 
-  if (success) {
+  if (success == TRUE) {
     struct passwd lpw;
 
     /* This and the associated hack in sql_uid2name() are to support
