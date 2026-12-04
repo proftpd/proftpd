@@ -193,6 +193,11 @@ static const char *get_default_root(pool *p) {
       char *real_path;
       int xerrno = 0;
 
+      /* If we are resolving a DefaultRoot path, then ipso facto we cannot
+       * be chrooted; enforce this assumption.
+       */
+      session.chroot_path = NULL;
+
       PRIVS_USER
       real_path = dir_realpath(p, path);
       if (real_path == NULL) {

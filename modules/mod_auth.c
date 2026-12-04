@@ -1002,6 +1002,11 @@ static int get_default_root(pool *p, int allow_symlinks, const char **root) {
        * root.
        */
 
+      /* If we are resolving a DefaultRoot path, then ipso facto we cannot
+       * be chrooted; enforce this assumption.
+       */
+      session.chroot_path = NULL;
+
       pr_fs_clear_cache2(dir);
 
       PRIVS_USER
@@ -1253,7 +1258,7 @@ static int setup_env(pool *p, cmd_rec *cmd, const char *user, char *pass) {
     }
 #endif
 
-    if (!login_check_limits(c->subset, FALSE, TRUE, &i) || (!aclp && !i) ){
+    if (!login_check_limits(c->subset, FALSE, TRUE, &i) || (!aclp && !i)) {
       pr_log_auth(PR_LOG_NOTICE, "ANON %s (Login failed): Limit access denies "
         "login", origuser);
       goto auth_failure;
@@ -2044,7 +2049,12 @@ auth_failure:
   reset_authenticated_without_pass(cmd);
   session.user = session.user_homedir = session.group = NULL;
   session.gids = session.groups = NULL;
+  session.chroot_path = NULL;
+  session.login_uid = 0;
+  session.login_gid = 0;
   session.wtmp_log = FALSE;
+  session.anon_config = session.dir_config = NULL;
+  session.anon_user = NULL;
 
   return 0;
 }
