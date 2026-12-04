@@ -341,6 +341,11 @@ static int get_default_root(pool *p, int allow_symlinks, const char **root) {
         }
       }
 
+      /* If we are resolving a DefaultRoot path, then ipso facto we cannot
+       * be chrooted; enforce this assumption.
+       */
+      session.chroot_path = NULL;
+
       pr_fs_clear_cache2(path);
 
       PRIVS_USER
