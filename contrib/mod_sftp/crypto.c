@@ -259,6 +259,7 @@ static const char *hostkey_algos[] = {
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
   "ssh-mldsa44-ed25519",
+  "ssh-mldsa44-ed25519@openssh.com",
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 #if defined(HAVE_X448_OPENSSL)
   "ssh-ed448",
@@ -1868,7 +1869,8 @@ const char *sftp_crypto_get_kexinit_hostkey_list(pool *p) {
         have_key = TRUE;
       }
 
-    } else if (strcmp(algo, "ssh-mldsa44-ed25519") == 0) {
+    } else if (strcmp(algo, "ssh-mldsa44-ed25519") == 0 ||
+               strcmp(algo, "ssh-mldsa44-ed25519@openssh.com") == 0) {
 #if defined(HAVE_MLDSA44_OPENSSL) && \
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)

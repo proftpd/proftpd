@@ -2000,12 +2000,18 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
 #if defined(HAVE_MLDSA44_OPENSSL) && \
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
-  } else if (strcmp(pkey_type, "ssh-mldsa44-ed25519") == 0) {
+  } else if (strcmp(pkey_type, "ssh-mldsa44-ed25519") == 0 ||
+             strcmp(pkey_type, "ssh-mldsa44-ed25519@openssh.com") == 0) {
     unsigned char *public_key = NULL;
     uint32_t public_keylen = 0;
 
     if (key_type != NULL) {
-      *key_type = SFTP_KEY_MLDSA44_ED25519;
+      if (strcmp(pkey_type, "ssh-mldsa44-ed25519") == 0) {
+        *key_type = SFTP_KEY_MLDSA44_ED25519;
+
+      } else {
+        *key_type = SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM;
+      }
     }
 
     res = sftp_msg_read_int2(p, &pkey_data, &pkey_datalen, &public_keylen);
@@ -3679,6 +3685,7 @@ static int load_agent_hostkeys(pool *p, const char *path) {
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
       case SFTP_KEY_MLDSA44_ED25519:
+      case SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM:
         if (handle_mldsa44_ed25519_hostkey(p, agent_key->key_data,
             agent_key->key_datalen, NULL, path) ==  0) {
           pr_trace_msg(trace_channel, 4,
@@ -3945,6 +3952,10 @@ static int deserialize_openssh_private_key(pool *p, const char *path,
 
     case SFTP_KEY_MLDSA44_ED25519:
       pkey_type = "ssh-mldsa44-ed25519";
+      break;
+
+    case SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM:
+      pkey_type = "ssh-mldsa44-ed25519@openssh.com";
       break;
 
     case SFTP_KEY_UNKNOWN:
@@ -4731,12 +4742,17 @@ static int handle_mldsa44_ed25519_hostkey(pool *p,
       return -1;
     }
 
-    if (strcmp(pkey_type, "ssh-mldsa44-ed25519") != 0) {
+    if (strcmp(pkey_type, "ssh-mldsa44-ed25519") != 0 &&
+        strcmp(pkey_type, "ssh-mldsa44-ed25519@openssh.com") == 0) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
         "expected MLDSA44-Ed25519 key type from SSH agent key data, got '%s'",
         pkey_type);
       errno = EINVAL;
       return -1;
+    }
+
+    if (strcmp(pkey_type, "ssh-mldsa44-ed25519@openssh.com") == 0) {
+      sftp_mldsa44_ed25519_hostkey->key_type = SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM;
     }
 
     res = sftp_msg_read_int2(p, &pkey_data, &pkey_datalen, &public_keylen);
@@ -5018,6 +5034,7 @@ static int load_openssh_hostkey(pool *p, const char *path, int fd) {
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
     case SFTP_KEY_MLDSA44_ED25519:
+    case SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM:
       res = handle_mldsa44_ed25519_hostkey(p, key, keylen, path, NULL);
       break;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
@@ -5462,7 +5479,7 @@ static int get_ed448_hostkey_data(pool *p, unsigned char **buf,
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
 static int get_mldsa44_ed25519_hostkey_data(pool *p, unsigned char **buf,
-    unsigned char **ptr, uint32_t *buflen) {
+    unsigned char **ptr, uint32_t *buflen, int use_openssh_com) {
   unsigned char *mldsa44_public_key = NULL;
   size_t mldsa44_public_keylen = 0;
 
@@ -5479,7 +5496,13 @@ static int get_mldsa44_ed25519_hostkey_data(pool *p, unsigned char **buf,
     return -1;
   }
 
-  sftp_msg_write_string(buf, buflen, "ssh-mldsa44-ed25519");
+  if (use_openssh_com == TRUE) {
+    sftp_msg_write_string(buf, buflen, "ssh-mldsa44-ed25519@openssh.com");
+
+  } else {
+    sftp_msg_write_string(buf, buflen, "ssh-mldsa44-ed25519");
+  }
+
   sftp_msg_write_int(buf, buflen, 1344);
   sftp_msg_write_data(buf, buflen, mldsa44_public_key,
     mldsa44_public_keylen, FALSE);
@@ -5646,7 +5669,16 @@ const unsigned char *sftp_keys_get_hostkey_data(pool *p,
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
     case SFTP_KEY_MLDSA44_ED25519: {
-      res = get_mldsa44_ed25519_hostkey_data(p, &buf, &ptr, &buflen);
+      res = get_mldsa44_ed25519_hostkey_data(p, &buf, &ptr, &buflen, FALSE);
+      if (res < 0) {
+        return NULL;
+      }
+
+      break;
+    }
+
+    case SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM: {
+      res = get_mldsa44_ed25519_hostkey_data(p, &buf, &ptr, &buflen, TRUE);
       if (res < 0) {
         return NULL;
       }
@@ -6626,7 +6658,8 @@ static const unsigned char *ed448_sign_data(pool *p,
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
 static const unsigned char *mldsa44_ed25519_sign_data(pool *p,
-    const unsigned char *data, size_t datalen, size_t *siglen) {
+    const unsigned char *data, size_t datalen, size_t *siglen,
+    int use_openssh_com) {
   unsigned char hash[EVP_MAX_MD_SIZE], *buf, *ptr,
     *mldsa_sigbuf, *ed25519_sigbuf;
   uint32_t bufsz, buflen;
@@ -6862,7 +6895,13 @@ static const unsigned char *mldsa44_ed25519_sign_data(pool *p,
   ptr = buf = palloc(p, bufsz);
 
   /* Now build up the signature, SSH2-style */
-  sftp_msg_write_string(&buf, &buflen, "ssh-mldsa44-ed25519");
+  if (use_openssh_com == TRUE) {
+    sftp_msg_write_string(&buf, &buflen, "ssh-mldsa44-ed25519@openssh.com");
+
+  } else {
+    sftp_msg_write_string(&buf, &buflen, "ssh-mldsa44-ed25519");
+  }
+
   sftp_msg_write_int(&buf, &buflen, mldsa_sigbuflen + ed25519_sigbuflen);
 
   /* MLDSA44 signature data: 2420 bytes. */
@@ -6946,7 +6985,11 @@ const unsigned char *sftp_keys_sign_data(pool *p,
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
     case SFTP_KEY_MLDSA44_ED25519:
-      res = mldsa44_ed25519_sign_data(p, data, datalen, siglen);
+      res = mldsa44_ed25519_sign_data(p, data, datalen, siglen, FALSE);
+      break;
+
+    case SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM:
+      res = mldsa44_ed25519_sign_data(p, data, datalen, siglen, TRUE);
       break;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
@@ -7999,7 +8042,8 @@ static int mldsa44_ed25519_verify_signed_data(pool *p,
     return -1;
   }
 
-  if (strcmp(pkey_type, "ssh-mldsa44-ed25519") != 0) {
+  if (strcmp(pkey_type, "ssh-mldsa44-ed25519") != 0 &&
+      strcmp(pkey_type, "ssh-mldsa44-ed25519@openssh.com") != 0) {
     pr_trace_msg(trace_channel, 17, "public key type '%s' does not match "
       "expected key type 'ssh-mldsa44-ed25519'", pkey_type);
     errno = EINVAL;
@@ -8383,7 +8427,8 @@ int sftp_keys_verify_signed_data(pool *p, const char *pubkey_algo,
 #if defined(HAVE_MLDSA44_OPENSSL) && \
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
-  } else if (strcmp(sig_type, "ssh-mldsa44-ed25519") == 0) {
+  } else if (strcmp(sig_type, "ssh-mldsa44-ed25519") == 0 ||
+             strcmp(sig_type, "ssh-mldsa44-ed25519@openssh.com") == 0) {
     res = mldsa44_ed25519_verify_signed_data(p, pubkey_data, pubkey_datalen,
       signature, signature_len, sig_data, sig_datalen);
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
@@ -8723,6 +8768,7 @@ static int have_hostkey(pool *p, enum sftp_key_type_e hostkey_type,
       break;
 
     case SFTP_KEY_MLDSA44_ED25519:
+    case SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM:
       if (sftp_keys_have_mldsa44_ed25519_hostkey(NULL) == 0) {
         local_hostkey_data = sftp_keys_get_hostkey_data(p, hostkey_type,
           &local_hostkey_datalen);
