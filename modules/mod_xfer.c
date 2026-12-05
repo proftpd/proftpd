@@ -2079,11 +2079,11 @@ MODRET xfer_stor(cmd_rec *cmd) {
             }
           }
         }
-      }
-    }
 
-    if (!(open_flags & O_EXCL)) {
-      open_flags |= O_TRUNC;
+        if (!(open_flags & O_EXCL)) {
+          open_flags |= O_TRUNC;
+        }
+      }
     }
 
     /* Normal session */
