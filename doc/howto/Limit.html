@@ -13,9 +13,43 @@
 <p>
 ProFTPD's <code>&lt;Limit&gt;</code> configuration sections allow for
 powerful fine-grained control over who is allowed to use which FTP commands.
-This power comes at the price of complexity, however.  This document
-describes some of the things to keep in mind when writing
-<code>&lt;Limit&gt;</code> sections.
+This power comes at the price of complexity, however.  This document describes
+some of the things to keep in mind when writing <code>&lt;Limit&gt;</code>
+sections.
+
+<p>
+<b>Philosophy</b><br>
+However, we must first address an <b>important starting assumption</b>: the
+normal Unix filesystem permissions <em>ultimately</em> govern which client has
+access to which files and directories, <i>e.g.</i> read permission, write
+permissions, <i>etc</i>.  If the underlying filesystem permissions allow for
+access to a given authenticated identity (by UID/GID), then that identity
+will have access.  Consider, for example, what that authenticated identity would
+have access to do, should they have normal shell access to their filesystem
+directories and files.
+
+<p>
+this also means that any configured <code>&lt;Limit&gt;</code> policy that
+appears to <i>grant</i> access to some files or directories, when the underlying
+filesystem permissions do not allow access, <em>do not overrride</em>.  Put
+another way, the underlying filesystem access <b>always wins</b>.  Any
+configured <code>&lt;Limit&gt;</code> <em>never</em> override the filesystem
+permissions.
+
+<p>
+The <code>&lt;Limit&gt;</code> policies that ProFTPD supports are intended
+therefore to <i>supplement</i> the underlying Unix filesystem permissions, and
+are intended to be <em>best effort</em> only.  We strive to make these policies
+consistently enforced, but recognize that edge cases can and <i>will</i> arise.
+Cases which avoid or "bypass" these configuration policies are <b>not</b>
+security issues, <i>per se</i>; they are bugs to be addressed, and we are
+committed to addressing such issues as they are brought to our attention.
+
+<p>
+This philosophy also covers such directives as:
+<ul>
+  <li>a href="../modules/mod_xfer.html#AllowOverwrite"><code>AllowOverwrite</code></a>
+</ul>
 
 <p>
 <b>Precedence</b><br>
@@ -410,7 +444,7 @@ ensuring that it cannot be deleted?  Simply include the <code>RNFR</code> and
 <p>
 <hr>
 <font size=2><b><i>
-&copy; Copyright 2000-2025 The ProFTPD Project<br>
+&copy; Copyright 2000-2026 The ProFTPD Project<br>
  All Rights Reserved<br>
 </i></b></font>
 <hr>
