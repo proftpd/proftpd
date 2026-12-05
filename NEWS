@@ -35,6 +35,8 @@
 - Issue 2509 - mod_sftp could inappropriately send CHANNEL_WINDOW_ADJUST
   messages during rekeying.
 - Issue 2518 - FTP PROT command after CCC should be handled more carefully.
+- Issue 2541 - Multiple concurrent clients can race to upload to the same file
+  when AllowOverwrite is off and corrupt the file.
 
 1.3.10rc6 - Released 18-Nov-2026
 --------------------------------
