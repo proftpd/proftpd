@@ -11105,7 +11105,7 @@ static int tls_verify_crl(int ok, X509_STORE_CTX *ctx) {
 
         X509_STORE_CTX_set_error(ctx, X509_V_ERR_CRL_NOT_YET_VALID);
         sk_X509_CRL_free(crls);
-        return TRUE;
+        return FALSE;
       }
 
       /* Check next update of CRL to make sure it's not expired. */
