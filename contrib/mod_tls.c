@@ -10760,7 +10760,8 @@ static int tls_verify_crl(int ok, X509_STORE_CTX *ctx) {
   return ok;
 }
 
-#if OPENSSL_VERSION_NUMBER > 0x000907000L && defined(PR_USE_OPENSSL_OCSP)
+#if OPENSSL_VERSION_NUMBER > 0x000907000L && \
+    defined(PR_USE_OPENSSL_OCSP)
 static int tls_verify_ocsp_url(X509_STORE_CTX *ctx, X509 *cert,
     const char *url) {
   BIO *conn;
@@ -10979,6 +10980,33 @@ static int tls_verify_ocsp_url(X509_STORE_CTX *ctx, X509 *cert,
     return FALSE;
   }
 
+  if (!(tls_stapling_opts & TLS_STAPLING_OPT_NO_NONCE)) {
+    res = OCSP_check_nonce(req, basic_resp);
+    if (res < 0) {
+      pr_trace_msg(trace_channel, 1,
+        "WARNING: OCSP response is missing request nonce");
+
+    } else if (res == 0) {
+      pr_trace_msg(trace_channel, 3,
+        "error verifying OCSP response nonce: %s", tls_get_errors());
+
+      if (ocsp_ssl_ctx != NULL) {
+        SSL_CTX_free(ocsp_ssl_ctx);
+      }
+
+      OCSP_REQUEST_free(req);
+      OCSP_BASICRESP_free(basic_resp);
+      OCSP_RESPONSE_free(resp);
+      X509_free(issuing_cert);
+      BIO_free_all(conn);
+      OPENSSL_free(host);
+      OPENSSL_free(port);
+      OPENSSL_free(uri);
+
+      return FALSE;
+    }
+  }
+
 #if (OPENSSL_VERSION_NUMBER >= 0x10100000L && !defined(HAVE_LIBRESSL)) || \
     (defined(HAVE_LIBRESSL) && LIBRESSL_VERSION_NUMBER >= 0x3050000L)
   store = X509_STORE_CTX_get0_store(ctx);
@@ -11119,10 +11147,11 @@ static int tls_verify_ocsp_url(X509_STORE_CTX *ctx, X509 *cert,
 
   return ok;
 }
-#endif
+#endif /* OpenSSL after 0.9.7 and PR_USE_OPENSSL_OCSP */
 
 static int tls_verify_ocsp(int ok, X509_STORE_CTX *ctx) {
-#if OPENSSL_VERSION_NUMBER > 0x000907000L && defined(PR_USE_OPENSSL_OCSP)
+#if OPENSSL_VERSION_NUMBER > 0x000907000L && \
+    defined(PR_USE_OPENSSL_OCSP)
   register int i;
   X509 *cert;
   const char *subj;
@@ -11203,7 +11232,7 @@ static int tls_verify_ocsp(int ok, X509_STORE_CTX *ctx) {
   return ok;
 #else
   return ok;
-#endif
+#endif /* OpenSSL after 0.9.7 and PR_USE_OPENSSL_OCSP */
 }
 
 static ssize_t tls_write(SSL *ssl, const void *buf, size_t len) {
