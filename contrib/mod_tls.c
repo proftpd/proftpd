@@ -5078,10 +5078,11 @@ static void tls_tlsext_cb(SSL *ssl, int server, int type,
 #if defined(PR_USE_OPENSSL_OCSP)
 static OCSP_RESPONSE *ocsp_send_request(pool *p, BIO *bio, const char *host,
     const char *uri, OCSP_REQUEST *req, unsigned int request_timeout) {
-  int fd, res;
+  int fd, res, ocsp_res = -1;
   OCSP_RESPONSE *resp = NULL;
   OCSP_REQ_CTX *ctx = NULL;
   const char *header_name, *header_value;
+  time_t request_start_ts;
 
   res = BIO_get_fd(bio, &fd);
   if (res <= 0) {
@@ -5168,12 +5169,21 @@ static OCSP_RESPONSE *ocsp_send_request(pool *p, BIO *bio, const char *host,
   }
 # endif /* OpenSSL-1.0.0 and later */
 
+  request_start_ts = time(NULL);
   while (TRUE) {
+    int select_res, xerrno;
     fd_set fds;
     struct timeval tv;
+    time_t now;
 
-    res = OCSP_sendreq_nbio(&resp, ctx);
-    if (res != -1) {
+    ocsp_res = OCSP_sendreq_nbio(&resp, ctx);
+    if (ocsp_res != -1) {
+      if (ocsp_res == 0) {
+        pr_trace_msg(trace_channel, 3,
+          "unexpected error when talking to OCSP responder '%s%s': %s",
+          host, uri, tls_get_errors());
+      }
+
       break;
     }
 
@@ -5185,33 +5195,52 @@ static OCSP_RESPONSE *ocsp_send_request(pool *p, BIO *bio, const char *host,
     FD_SET(fd, &fds);
     tv.tv_usec = 0;
     tv.tv_sec = request_timeout;
+    xerrno = 0;
 
     if (BIO_should_read(bio)) {
-      res = select(fd + 1, (void *) &fds, NULL, NULL, &tv);
+      select_res = select(fd + 1, (void *) &fds, NULL, NULL, &tv);
+      xerrno = errno;
 
     } else if (BIO_should_write(bio)) {
-      res = select(fd + 1, NULL, (void *) &fds, NULL, &tv);
+      select_res = select(fd + 1, NULL, (void *) &fds, NULL, &tv);
+      xerrno = errno;
 
     } else {
       pr_trace_msg(trace_channel, 3,
         "unexpected retry condition when talking to OCSP responder '%s%s'",
         host, uri);
-      res = -1;
+      select_res = -1;
       break;
     }
 
-    if (res == 0) {
+    if (select_res < 0 &&
+        xerrno == EINTR) {
+      pr_signals_handle();
+    }
+
+    if (select_res == 0) {
       pr_trace_msg(trace_channel, 3,
-         "timed out talking to OCSP responder '%s%s'", host, uri);
+        "timed out talking to OCSP responder '%s%s'", host, uri);
       errno = ETIMEDOUT;
-      res = -1;
+      ocsp_res = -1;
+      break;
+    }
+
+    /* As a fallback, make sure we do not exceed our given request timeout. */
+    now = time(NULL);
+    if (now > (request_start_ts + request_timeout)) {
+      pr_trace_msg(trace_channel, 3,
+        "timeout (%u) exceeded while talking to OCSP responder '%s%s'",
+        request_timeout, host, uri);
+      errno = ETIMEDOUT;
+      ocsp_res = -1;
       break;
     }
   }
 
   OCSP_REQ_CTX_free(ctx);
 
-  if (res) {
+  if (ocsp_res == 1) {
     if (tls_opts & TLS_OPT_ENABLE_DIAGS) {
       BIO *diags_bio;
 
@@ -10884,27 +10913,11 @@ static int tls_verify_ocsp_url(X509_STORE_CTX *ctx, X509 *cert,
   }
 # endif
 
-  if (tls_opts & TLS_OPT_ENABLE_DIAGS) {
-    BIO *bio;
-
-    bio = BIO_new(BIO_s_mem());
-    if (bio != NULL) {
-      if (OCSP_REQUEST_print(bio, req, 0) == 1) {
-        char *data = NULL;
-        long datalen;
-
-        datalen = BIO_get_mem_data(bio, &data);
-        if (data != NULL) {
-          data[datalen] = '\0';
-          tls_log("sending OCSP request (%ld bytes):\n%s", datalen, data);
-        }
-      }
-
-      BIO_free(bio);
-    }
-  }
-
-  resp = ocsp_send_request(session.pool, conn, host, uri, req, 0);
+  /* We'll reuse the TLSStaplingTimeout here, since it applies to timeouts
+   * when making requests to OCSP responders.
+   */
+  resp = ocsp_send_request(session.pool, conn, host, uri, req,
+    tls_stapling_timeout);
   if (resp == NULL) {
     tls_log("error receiving response from OCSP responder at '%s': %s", url,
       tls_get_errors());
