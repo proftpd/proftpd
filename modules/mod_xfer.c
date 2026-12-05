@@ -2029,9 +2029,59 @@ MODRET xfer_stor(cmd_rec *cmd) {
 
     if (session.range_len == 0 &&
         session.restart_pos == 0) {
+      unsigned char *allow_overwrite = NULL;
+
       /* If we are not resuming an upload or handling a byte range transfer,
        * then we should truncate the file to receive the new data.
+       *
+       * However, we cannot logically use O_TRUNC with O_CREAT|O_EXCL for
+       * the "AllowOverwrite off" case; if the file existed for truncation,
+       * then O_CREAT|O_EXCL would fail.
        */
+
+      allow_overwrite = get_param_ptr(CURRENT_CONF, "AllowOverwrite", FALSE);
+      if (allow_overwrite == NULL ||
+          *allow_overwrite == FALSE) {
+        char *abs_path = NULL;
+
+        /* To mitigate the chances of other clients racing us to open this
+         * should-not-exist-yet file, when AllowOverwrite is not allowed,
+         * we will also use O_EXCL.
+         *
+         * However, history teaches us that we should only use O_EXCL if the
+         * path is NOT on an NFS-mounted filesystem; see e.g. Bug#3874.
+         */
+
+        abs_path = dir_abs_path(cmd->tmp_pool, path, TRUE);
+        if (abs_path != NULL) {
+          char *ptr = NULL;
+
+          ptr = strrchr(abs_path, '/');
+          if (ptr != NULL) {
+            char *parent_dir = NULL;
+
+            /* It is always possible that ptr here points to the start of
+             * path.  Unusual, but possible.  So watch for it.
+             */
+            if (ptr != abs_path) {
+              parent_dir = pstrndup(cmd->tmp_pool, abs_path, (ptr - abs_path));
+
+            } else {
+              parent_dir = pstrdup(cmd->tmp_pool, "/");
+            }
+
+            if (pr_fs_is_nfs(parent_dir) == FALSE) {
+              pr_trace_msg(trace_channel, 14,
+                "AllowOverwrite denied for non-HiddenStores upload to '%s', "
+                "using O_EXCL open flag", path);
+              open_flags |= O_EXCL;
+            }
+          }
+        }
+      }
+    }
+
+    if (!(open_flags & O_EXCL)) {
       open_flags |= O_TRUNC;
     }
 
