@@ -1308,7 +1308,7 @@ you can use:
   $ openssl rand 80 -out /path/to/identity.key -hex
 </pre>
 Note that <code>TLSPreSharedKey</code> requires at least 20 bytes of key data.
-Have generated the random key data, tell <code>mod_tls</code> to use it via:
+Having generated the random key data, tell <code>mod_tls</code> to use it via:
 <pre>
   TLSPreSharedKey identity hex:/path/to/identity.key
 </pre>
