@@ -804,7 +804,7 @@ static void tls_setup_environ(pool *p, SSL *ssl);
 static void tls_setup_notes(pool *p, SSL *ssl);
 static int tls_verify_cb(int ok, X509_STORE_CTX *ctx);
 static int tls_verify_crl(int ok, X509_STORE_CTX *ctx);
-static int tls_verify_ocsp(int ok, X509_STORE_CTX *ctx);
+static int tls_verify_ocsp(int ok, int defer, X509_STORE_CTX *ctx);
 static char *tls_x509_name_oneline(const X509_NAME *x509_name);
 
 static int tls_readmore(int fd);
@@ -10893,7 +10893,17 @@ static int tls_verify_cb(int ok, X509_STORE_CTX *ctx) {
         }
 
       } else if (strcasecmp(mech, "ocsp") == 0) {
-        ok = tls_verify_ocsp(ok, ctx);
+        int defer = FALSE;
+
+        if (!ok) {
+          /* If OpenSSL has not yet verified this cert, tell the OCSP
+           * function to defer/wait on contacting the OCSP responders, until
+           * we are certain the client cert is more trustworthy.
+           */
+          defer = TRUE;
+        }
+
+        ok = tls_verify_ocsp(ok, defer, ctx);
         if (!ok) {
           break;
         }
@@ -11446,26 +11456,11 @@ static int tls_verify_ocsp_url(X509_STORE_CTX *ctx, X509 *cert,
     OPENSSL_free(port);
     OPENSSL_free(uri);
 
-    switch (ocsp_status) {
-      case OCSP_RESPONSE_STATUS_MALFORMEDREQUEST:
-      case OCSP_RESPONSE_STATUS_INTERNALERROR:
-      case OCSP_RESPONSE_STATUS_SIGREQUIRED:
-      case OCSP_RESPONSE_STATUS_UNAUTHORIZED:
-      case OCSP_RESPONSE_STATUS_TRYLATER:
-        /* XXX For now, for the above OCSP response reasons, give the client
-         * the benefit of the doubt, since all of the above non-success
-         * response codes indicate either a) an issue with the OCSP responder
-         * outside of the client's control, or b) an issue with our OCSP
-         * implementation (e.g. SIGREQUIRED, UNAUTHORIZED).
-         */
-        ok = TRUE;
-        break;
-
-      default:
-        ok = FALSE;
-    }
-
-    return ok;
+    /* The response status is not covered by the responder's signature, and
+     * a genuine error response has no basic response at all (RFC 6960,
+     * section 4.2.1), so it was already rejected above.
+     */
+    return FALSE;
   }
 
   if (ocsp_check_cert_status(session.pool, cert, issuing_cert, basic_resp,
@@ -11535,7 +11530,7 @@ static int tls_verify_ocsp_url(X509_STORE_CTX *ctx, X509 *cert,
 }
 #endif /* OpenSSL after 0.9.7 and PR_USE_OPENSSL_OCSP */
 
-static int tls_verify_ocsp(int ok, X509_STORE_CTX *ctx) {
+static int tls_verify_ocsp(int ok, int defer, X509_STORE_CTX *ctx) {
 #if OPENSSL_VERSION_NUMBER > 0x000907000L && \
     defined(PR_USE_OPENSSL_OCSP)
   register int i;
@@ -11544,6 +11539,32 @@ static int tls_verify_ocsp(int ok, X509_STORE_CTX *ctx) {
   STACK_OF(ACCESS_DESCRIPTION) *descs;
   pool *tmp_pool = NULL;
   array_header *ocsp_urls = NULL;
+
+  /* OCSP only says whether a serial number is revoked, much as a CRL does;
+   * it cannot make up for a failed verification (e.g. bad signature, expired
+   * certificate, etc).  It can stand in for a CRL which is missing, out of
+   * scope, or outside its validity period.
+   */
+  if (!ok) {
+    int ctx_err;
+
+    ctx_err = X509_STORE_CTX_get_error(ctx);
+    switch (ctx_err) {
+      /* If the current context error is one of these, we will continue
+       * processing it below.
+       */
+      case X509_V_ERR_UNABLE_TO_GET_CRL:    /* FALLTHROUGH */
+      case X509_V_ERR_CRL_HAS_EXPIRED:      /* FALLTHROUGH */
+      case X509_V_ERR_CRL_NOT_YET_VALID:    /* FALLTHROUGH */
+#if defined(X509_V_ERR_DIFFERENT_CRL_SCOPE)
+      case X509_V_ERR_DIFFERENT_CRL_SCOPE:  /* FALLTHROUGH */
+#endif /* X509_V_ERR_DIFFERENT_CRL_SCOPE */
+        break;
+
+      default:
+        return ok;
+    }
+  }
 
   /* Set a default verification error here; it will be superseded as needed
    * later during the verification process.
@@ -11625,6 +11646,43 @@ static int tls_verify_ocsp(int ok, X509_STORE_CTX *ctx) {
 
   tls_log("found %u OCSP %s in AuthorityInfoAccess attribute for client cert "
     "'%s'", ocsp_urls->nelts, ocsp_urls->nelts != 1 ? "URLs" : "URL", subj);
+
+  /* We may have been asked to defer contacting OCSP responders until later,
+   * i.e. until after OpenSSL has verified the signature on this client
+   * certificate.  OpenSSL will call us back after it has done so.
+   *
+   * Keep in mind that OpenSSL will not call us back for an externally-provided
+   * self-signed trust anchor (understandably!), but only one from our own
+   * trust store.
+   */
+  if (defer == TRUE) {
+    STACK_OF(X509) *chain;
+
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+    chain = X509_STORE_CTX_get0_chain(ctx);
+#else
+    chain = X509_STORE_CTX_get_chain(ctx);
+#endif /* OpenSSL-1.1.x and later */
+
+    /* If we are still within the configured verify depth, return early now,
+     * and wait to be called again after the client cert signature is
+     * validated.
+     */
+    if (X509_STORE_CTX_get_error_depth(ctx) + 1 < sk_X509_num(chain)) {
+      AUTHORITY_INFO_ACCESS_free(descs);
+      destroy_pool(tmp_pool);
+      return TRUE;
+    }
+
+    /* If this is a self-signed trust anchor from our own store, return early
+     * now and wait to be called again.
+     */
+    if (X509_check_issued(cert, cert) == X509_V_OK) {
+      AUTHORITY_INFO_ACCESS_free(descs);
+      destroy_pool(tmp_pool);
+      return TRUE;
+    }
+  }
 
   /* Check each of the URLs. */
   for (i = 0; i < (int) ocsp_urls->nelts; i++) {
