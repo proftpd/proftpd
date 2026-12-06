@@ -843,6 +843,7 @@ static unsigned int tls_ticket_key_max_age = 43200;
 /* Maximum number of session ticket keys: 25 (1 per hour, plus leeway) */
 static unsigned int tls_ticket_key_max_count = 25;
 static unsigned int tls_ticket_key_curr_count = 0;
+static int tls_ticket_key_timer_id = -1;
 
 struct tls_ticket_key {
   struct tls_ticket_key *next, *prev;
@@ -7226,6 +7227,7 @@ static void scrub_ticket_keys(void) {
   }
 
   tls_ticket_keys = NULL;
+  tls_ticket_key_curr_count = 0;
 }
 
 /* TLS session ticket _key_ callback; not to be confused with the TLSv1.3
@@ -7850,8 +7852,8 @@ static SSL_CTX *tls_init_ctx(server_rec *s) {
       ": scheduling new TLS session ticket key every %d %s",
       new_ticket_key_intvl, new_ticket_key_intvl != 1 ? "secs" : "sec");
 
-    pr_timer_add(new_ticket_key_intvl, -1, &tls_module, new_ticket_key_timer_cb,
-      "New TLS Session Ticket Key");
+    tls_ticket_key_timer_id = pr_timer_add(new_ticket_key_intvl, -1,
+      &tls_module, new_ticket_key_timer_cb, "New TLS Session Ticket Key");
 
   } else {
     struct tls_ticket_key *k;
@@ -16264,42 +16266,49 @@ MODRET set_tlsverifyserver(cmd_rec *cmd) {
 
 #if defined(PR_SHARED_MODULE)
 static void tls_mod_unload_ev(const void *event_data, void *user_data) {
-  if (strcmp("mod_tls.c", (const char *) event_data) == 0) {
-    /* Unregister ourselves from all events. */
-    pr_event_unregister(&tls_module, NULL, NULL);
+  if (strcmp("mod_tls.c", (const char *) event_data) != 0) {
+    return;
+  }
 
-    pr_timer_remove(-1, &tls_module);
+  /* Unregister ourselves from all events. */
+  pr_event_unregister(&tls_module, NULL, NULL);
+
 # if defined(TLS_USE_SESSION_TICKETS)
-    scrub_ticket_keys();
+  scrub_ticket_keys();
+  if (tls_ticket_key_timer_id >= 0) {
+    (void) pr_timer_remove(tls_ticket_key_timer_id, &tls_module);
+    tls_ticket_key_timer_id = -1;
+  }
 # endif /* TLS_USE_SESSION_TICKETS */
 
 # if defined(PR_USE_CTRLS)
-    /* Unregister any control actions. */
-    pr_ctrls_unregister(&tls_module, "tls");
+  /* Unregister any control actions. */
+  pr_ctrls_unregister(&tls_module, "tls");
 
-    destroy_pool(tls_act_pool);
-    tls_act_pool = NULL;
+  destroy_pool(tls_act_pool);
+  tls_act_pool = NULL;
 # endif /* PR_USE_CTRLS */
 
-    /* Cleanup the OpenSSL stuff. */
-    tls_cleanup(0);
+  pr_timer_remove(-1, &tls_module);
 
-    /* Unregister our NetIO handler for the control channel. */
-    pr_unregister_netio(PR_NETIO_STRM_CTRL);
+  /* Cleanup the OpenSSL stuff. */
+  tls_cleanup(0);
 
-    if (tls_ctrl_netio) {
-      destroy_pool(tls_ctrl_netio->pool);
-      tls_ctrl_netio = NULL;
-    }
+  /* Unregister our NetIO handler for the control channel. */
+  pr_unregister_netio(PR_NETIO_STRM_CTRL);
 
-    if (tls_data_netio) {
-      destroy_pool(tls_data_netio->pool);
-      tls_data_netio = NULL;
-    }
-
-    close(tls_logfd);
-    tls_logfd = -1;
+  if (tls_ctrl_netio != NULL) {
+    destroy_pool(tls_ctrl_netio->pool);
+    tls_ctrl_netio = NULL;
   }
+
+  if (tls_data_netio != NULL) {
+    destroy_pool(tls_data_netio->pool);
+    tls_data_netio = NULL;
+  }
+
+  (void) close(tls_logfd);
+  tls_logfd = -1;
 }
 #endif /* PR_SHARED_MODULE */
 
@@ -16392,6 +16401,18 @@ static void tls_restart_ev(const void *event_data, void *user_data) {
    * during the phase where such passphrases are obtained as needed;
    * see Bug#4260.
    */
+
+# if defined(TLS_USE_SESSION_TICKETS)
+  /* The configurations for the vhosts may have changed; any existing TLS 1.3
+   * session tickets should therefore be invalidated for any newly connecting
+   * clients.
+   */
+  scrub_ticket_keys();
+  if (tls_ticket_key_timer_id >= 0) {
+    (void) pr_timer_remove(tls_ticket_key_timer_id, &tls_module);
+    tls_ticket_key_timer_id = -1;
+  }
+# endif /* TLS_USE_SESSION_TICKETS */
 
 #if defined(PR_USE_CTRLS)
   if (tls_act_pool != NULL) {
@@ -19661,7 +19682,13 @@ static int tls_sess_init(void) {
       /* No need for all the OpenSSL stuff in this process space, either. */
       tls_cleanup(TLS_CLEANUP_FL_SESS_INIT);
       tls_scrub_pkeys();
+#if defined(TLS_USE_SESSION_TICKETS)
       scrub_ticket_keys();
+      if (tls_ticket_key_timer_id >= 0) {
+        (void) pr_timer_remove(tls_ticket_key_timer_id, &tls_module);
+        tls_ticket_key_timer_id = -1;
+      }
+#endif /* TLS_USE_SESSION_TICKETS */
     }
 
     return 0;
