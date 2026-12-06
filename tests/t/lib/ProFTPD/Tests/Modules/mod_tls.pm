@@ -13342,7 +13342,7 @@ EOC
           print STDERR "# $line\n";
         }
 
-        if ($line =~ /client cert provided .*? not verified per TLSVerifyClient, ignoring/) {
+        if ($line =~ /TLSVerifyClient settings did not request a client cert, skipping AllowDotLogin check/) {
           $ok = 1;
           last;
         }
@@ -14875,7 +14875,7 @@ EOC
           print STDERR "# $line\n";
         }
 
-        if ($line =~ /client cert provided .*? not verified per TLSVerifyClient, ignoring/) {
+        if ($line =~ /TLSVerifyClient settings did not request a client cert, skipping TLSUserName check/) {
           $ok = 1;
           last;
         }
