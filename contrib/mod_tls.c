@@ -17807,6 +17807,9 @@ static int tls_ssl_set_verify(SSL *ssl) {
      * in the verify callback, the exceeding of the actual depth.
      */
     SSL_set_verify_depth(ssl, tls_verify_depth + 1);
+
+  } else {
+    SSL_set_verify(ssl, SSL_VERIFY_NONE, NULL);
   }
 
   return 0;
