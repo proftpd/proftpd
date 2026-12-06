@@ -9817,21 +9817,21 @@ static int tls_dotlogin_allow(const char *user) {
     return FALSE;
   }
 
+  /* If our vhost TLSVerifyClient settings did not request a client cert, then
+   * don't look for one.
+   */
+  if (!(tls_flags & (TLS_SESS_VERIFY_CLIENT_REQUIRED|TLS_SESS_VERIFY_CLIENT_OPTIONAL))) {
+    pr_trace_msg(trace_channel, 9, "%s",
+      "TLSVerifyClient settings did not request a client cert, "
+      "skipping AllowDotLogin check");
+    return FALSE;
+  }
+
   /* If the client did not provide a cert, we cannot do the .tlslogin check. */
   client_cert = SSL_get_peer_certificate(ctrl_ssl);
   if (client_cert == NULL) {
     pr_trace_msg(trace_channel, 9, "%s",
       "client did not provide certificate, skipping AllowDotLogin check");
-    return FALSE;
-  }
-
-  /* It is possible for a client cert to be present, but not verified per
-   * our vhost TLSVerifyClient settings, due to SNI vhost interactions.
-   */
-  if (!(tls_flags & (TLS_SESS_VERIFY_CLIENT_REQUIRED|TLS_SESS_VERIFY_CLIENT_OPTIONAL))) {
-    pr_trace_msg(trace_channel, 17, "%s",
-      "client cert provided for TLSOptions AllowDotLogin, but not verified per "
-      "TLSVerifyClient, ignoring");
     return FALSE;
   }
 
@@ -9953,6 +9953,16 @@ static int tls_cert_to_user(const char *user_name, const char *field_name) {
     return FALSE;
   }
 
+  /* If our vhost TLSVerifyClient settings did not request a client cert, then
+   * don't look for one.
+   */
+  if (!(tls_flags & (TLS_SESS_VERIFY_CLIENT_REQUIRED|TLS_SESS_VERIFY_CLIENT_OPTIONAL))) {
+    pr_trace_msg(trace_channel, 9, "%s",
+      "TLSVerifyClient settings did not request a client cert, "
+      "skipping TLSUserName check");
+    return FALSE;
+  }
+
   /* If the client did not provide a cert, we cannot do the TLSUserName
    * check.
    */
@@ -9960,16 +9970,6 @@ static int tls_cert_to_user(const char *user_name, const char *field_name) {
   if (client_cert == NULL) {
     pr_trace_msg(trace_channel, 17, "%s",
       "unable to check TLSUserName: missing required client cert");
-    return FALSE;
-  }
-
-  /* It is possible for a client cert to be present, but not verified per
-   * our vhost TLSVerifyClient settings, due to SNI vhost interactions.
-   */
-  if (!(tls_flags & (TLS_SESS_VERIFY_CLIENT_REQUIRED|TLS_SESS_VERIFY_CLIENT_OPTIONAL))) {
-    pr_trace_msg(trace_channel, 17, "%s",
-      "client cert provided for TLSUserName, but not verified per "
-      "TLSVerifyClient, ignoring");
     return FALSE;
   }
 
