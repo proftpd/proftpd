@@ -226,6 +226,11 @@ void pr_response_add_err(const char *numeric, const char *fmt, ...) {
 
   resp_buf[sizeof(resp_buf) - 1] = '\0';
 
+  if (res < 0) {
+    /* The message did not fit, and was truncated. */
+    res = strlen(resp_buf);
+  }
+
   resp = (pr_response_t *) pcalloc(resp_pool, sizeof(pr_response_t));
   resp->num = (numeric ? pstrdup(resp_pool, numeric) : NULL);
   resp->msg = pstrndup(resp_pool, resp_buf, res);
@@ -284,6 +289,11 @@ void pr_response_add(const char *numeric, const char *fmt, ...) {
   va_end(msg);
 
   resp_buf[sizeof(resp_buf) - 1] = '\0';
+
+  if (res < 0) {
+    /* The message did not fit, and was truncated. */
+    res = strlen(resp_buf);
+  }
 
   resp = (pr_response_t *) pcalloc(resp_pool, sizeof(pr_response_t));
   resp->num = (numeric ? pstrdup(resp_pool, numeric) : NULL);
