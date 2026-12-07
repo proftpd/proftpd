@@ -149,6 +149,48 @@ START_TEST (response_add_err_test) {
 }
 END_TEST
 
+START_TEST (response_add_truncated_test) {
+  int res;
+  const char *last_resp_code = NULL, *last_resp_msg = NULL;
+  char *resp_code = R_200, *resp_msg;
+  size_t resp_msglen;
+
+  /* Use a message which does not fit in the response buffer. */
+  resp_msglen = PR_RESPONSE_BUFFER_SIZE * 2;
+  resp_msg = pcalloc(p, resp_msglen + 1);
+  memset(resp_msg, 'A', resp_msglen);
+
+  pr_response_set_pool(p);
+
+  mark_point();
+  pr_response_add(resp_code, "%s", resp_msg);
+
+  res = pr_response_get_last(p, &last_resp_code, &last_resp_msg);
+  ck_assert_msg(res == 0, "Failed to get last values: %d (%s)", errno,
+    strerror(errno));
+
+  ck_assert_msg(last_resp_msg != NULL, "Last response message unexpectedly null");
+  ck_assert_msg(strlen(last_resp_msg) == PR_RESPONSE_BUFFER_SIZE - 1,
+    "Expected response message length %lu, got %lu",
+    (unsigned long) PR_RESPONSE_BUFFER_SIZE - 1,
+    (unsigned long) strlen(last_resp_msg));
+
+  mark_point();
+  pr_response_add_err(resp_code, "%s", resp_msg);
+
+  last_resp_msg = NULL;
+  res = pr_response_get_last(p, &last_resp_code, &last_resp_msg);
+  ck_assert_msg(res == 0, "Failed to get last values: %d (%s)", errno,
+    strerror(errno));
+
+  ck_assert_msg(last_resp_msg != NULL, "Last response message unexpectedly null");
+  ck_assert_msg(strlen(last_resp_msg) == PR_RESPONSE_BUFFER_SIZE - 1,
+    "Expected response message length %lu, got %lu",
+    (unsigned long) PR_RESPONSE_BUFFER_SIZE - 1,
+    (unsigned long) strlen(last_resp_msg));
+}
+END_TEST
+
 START_TEST (response_get_last_test) {
   int res;
   const char *resp_code = NULL, *resp_msg = NULL;
@@ -504,6 +546,7 @@ Suite *tests_get_response_suite(void) {
   tcase_add_test(testcase, response_pool_set_test);
   tcase_add_test(testcase, response_add_test);
   tcase_add_test(testcase, response_add_err_test);
+  tcase_add_test(testcase, response_add_truncated_test);
   tcase_add_test(testcase, response_get_last_test);
 
   tcase_add_test(testcase, response_block_test);
