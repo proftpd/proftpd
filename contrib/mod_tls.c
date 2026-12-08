@@ -16547,6 +16547,30 @@ static void tls_exit_ev(const void *event_data, void *user_data) {
     tls_pkey = NULL;
   }
 
+  /* As of Issue #2360, the core.exit event is generated before the control
+   * connection is closed.  We are about to clean up OpenSSL and unregister
+   * our control channel NetIO, so the control connection would then be
+   * closed without our NetIO close callback, and thus without sending our
+   * `close_notify`.  Properly shut down any TLS session on the control
+   * channel now, while we still can.
+   */
+  if (session.c != NULL &&
+      ctrl_ssl != NULL &&
+      (tls_flags & TLS_SESS_ON_CTRL)) {
+    tls_end_sess(ctrl_ssl, session.c, 0);
+
+    if (tls_ctrl_rd_nstrm != NULL) {
+      pr_table_remove(tls_ctrl_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
+    }
+
+    if (tls_ctrl_wr_nstrm != NULL) {
+      pr_table_remove(tls_ctrl_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
+    }
+
+    ctrl_ssl = NULL;
+    tls_flags &= ~TLS_SESS_ON_CTRL;
+  }
+
   /* OpenSSL cleanup */
   tls_cleanup(0);
 
