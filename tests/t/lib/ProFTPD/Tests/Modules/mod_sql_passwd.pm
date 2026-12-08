@@ -8097,7 +8097,7 @@ EOS
       # Allow for server startup
       sleep(1);
 
-      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port, 0, 5);
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port, 0, 10);
       $client->login($setup->{user}, "password");
 
       my $resp_msgs = $client->response_msgs();
@@ -8110,6 +8110,8 @@ EOS
       $expected = "User $setup->{user} logged in";
       $self->assert($expected eq $resp_msgs->[0],
         test_msg("Expected response message '$expected', got '$resp_msgs->[0]'"));
+
+      $client->quit();
     };
     if ($@) {
       $ex = $@;
@@ -8119,7 +8121,7 @@ EOS
     $wfh->flush();
 
   } else {
-    eval { server_wait($setup->{config_file}, $rfh) };
+    eval { server_wait($setup->{config_file}, $rfh, 15) };
     if ($@) {
       warn($@);
       exit 1;
@@ -8221,7 +8223,8 @@ EOS
   if ($pid) {
     eval {
       sleep(1);
-      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port, 0, 1, 30);
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port, 0, 1, 25);
       $client->login($setup->{user}, "password");
 
       my $resp_msgs = $client->response_msgs();
@@ -8234,6 +8237,8 @@ EOS
       $expected = "User $setup->{user} logged in";
       $self->assert($expected eq $resp_msgs->[0],
         test_msg("Expected response message '$expected', got '$resp_msgs->[0]'"));
+
+      $client->quit();
     };
     if ($@) {
       $ex = $@;
@@ -8243,7 +8248,7 @@ EOS
     $wfh->flush();
 
   } else {
-    eval { server_wait($setup->{config_file}, $rfh) };
+    eval { server_wait($setup->{config_file}, $rfh, 30) };
     if ($@) {
       warn($@);
       exit 1;
@@ -8256,7 +8261,7 @@ EOS
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub sql_passwd_sodium_issue558 {
@@ -8383,7 +8388,7 @@ EOS
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub sql_passwd_ssha_issue1884 {
@@ -8475,7 +8480,8 @@ EOS
   if ($pid) {
     eval {
       sleep(1);
-      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port, 0, 1, 30);
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port, 0, 1, 25);
       $client->login($setup->{user}, "password");
 
       my $resp_msgs = $client->response_msgs();
@@ -8498,7 +8504,7 @@ EOS
     $wfh->flush();
 
   } else {
-    eval { server_wait($setup->{config_file}, $rfh) };
+    eval { server_wait($setup->{config_file}, $rfh, 30) };
     if ($@) {
       warn($@);
       exit 1;
@@ -8511,7 +8517,7 @@ EOS
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub sql_passwd_ssha_empty_salt_issue1884 {
@@ -8604,7 +8610,7 @@ EOS
     eval {
       sleep(1);
 
-      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port, 0, 1, 30);
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port, 0, 1, 25);
       $client->login($setup->{user}, "password");
 
       my $resp_msgs = $client->response_msgs();
@@ -8627,7 +8633,7 @@ EOS
     $wfh->flush();
 
   } else {
-    eval { server_wait($setup->{config_file}, $rfh) };
+    eval { server_wait($setup->{config_file}, $rfh, 30) };
     if ($@) {
       warn($@);
       exit 1;
@@ -8640,7 +8646,7 @@ EOS
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub sql_passwd_bcrypt_empty_stored_passwd_issue2275 {
