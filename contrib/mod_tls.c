@@ -1801,6 +1801,10 @@ static struct tls_label tls_ciphersuite_labels[] = {
   { 0xC030, "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384" },
   { 0xC031, "TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256" },
   { 0xC032, "TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384" },
+  { 0xC035, "TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA" },
+  { 0xC036, "TLS_ECDHE_PSK_WITH_AES_256_CBC_SHA" },
+  { 0xC037, "TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA256" },
+  { 0xC038, "TLS_ECDHE_PSK_WITH_AES_256_CBC_SHA384" },
   { 0xC050, "TLS_RSA_WITH_ARIA_128_GCM_SHA256" },
   { 0xC051, "TLS_RSA_WITH_ARIA_256_GCM_SHA384" },
   { 0xC052, "TLS_DHE_RSA_WITH_ARIA_128_GCM_SHA256" },
@@ -1811,6 +1815,12 @@ static struct tls_label tls_ciphersuite_labels[] = {
   { 0xC05D, "TLS_ECDHE_ECDSA_WITH_ARIA_256_GCM_SHA384" },
   { 0xC060, "TLS_ECDHE_RSA_WITH_ARIA_128_GCM_SHA256" },
   { 0xC061, "TLS_ECDHE_RSA_WITH_ARIA_256_GCM_SHA384" },
+  { 0xC06A, "TLS_PSK_WITH_ARIA_128_GCM_SHA256" },
+  { 0xC06B, "TLS_PSK_WITH_ARIA_256_GCM_SHA384" },
+  { 0xC06C, "TLS_DHE_PSK_WITH_ARIA_128_GCM_SHA256" },
+  { 0xC06D, "TLS_DHE_PSK_WITH_ARIA_256_GCM_SHA384" },
+  { 0xC06E, "TLS_RSA_PSK_WITH_ARIA_128_GCM_SHA256" },
+  { 0xC06F, "TLS_RSA_PSK_WITH_ARIA_256_GCM_SHA384" },
   { 0xC072, "TLS_ECDHE_ECDSA_WITH_CAMELLIA_128_CBC_SHA256" },
   { 0xC073, "TLS_ECDHE_ECDSA_WITH_CAMELLIA_256_CBC_SHA384" },
   { 0xC076, "TLS_ECDHE_RSA_WITH_CAMELLIA_128_CBC_SHA256" },
@@ -1825,6 +1835,14 @@ static struct tls_label tls_ciphersuite_labels[] = {
   { 0xC087, "TLS_ECDHE_ECDSA_WITH_CAMELLIA_256_GCM_SHA384" },
   { 0xC08A, "TLS_ECDHE_RSA_WITH_CAMELLIA_128_GCM_SHA256" },
   { 0xC08B, "TLS_ECDHE_RSA_WITH_CAMELLIA_256_GCM_SHA384" },
+  { 0xC094, "TLS_PSK_WITH_CAMELLIA_128_CBC_SHA256" },
+  { 0xC095, "TLS_PSK_WITH_CAMELLIA_256_CBC_SHA384" },
+  { 0xC096, "TLS_DHE_PSK_WITH_CAMELLIA_128_CBC_SHA256 " },
+  { 0xC097, "TLS_DHE_PSK_WITH_CAMELLIA_256_CBC_SHA384" },
+  { 0xC098, "TLS_RSA_PSK_WITH_CAMELLIA_128_CBC_SHA256" },
+  { 0xC099, "TLS_RSA_PSK_WITH_CAMELLIA_256_CBC_SHA384" },
+  { 0xC09A, "TLS_ECDHE_PSK_WITH_CAMELLIA_128_CBC_SHA256" },
+  { 0xC09B, "TLS_ECDHE_PSK_WITH_CAMELLIA_256_CBC_SHA384" },
   { 0xC09C, "TLS_RSA_WITH_AES_128_CCM" },
   { 0xC09D, "TLS_RSA_WITH_AES_256_CCM" },
   { 0xC09E, "TLS_DHE_RSA_WITH_AES_128_CCM" },
@@ -1833,6 +1851,10 @@ static struct tls_label tls_ciphersuite_labels[] = {
   { 0xC0A1, "TLS_RSA_WITH_AES_256_CCM_8" },
   { 0xC0A2, "TLS_DHE_RSA_WITH_AES_128_CCM_8" },
   { 0xC0A3, "TLS_DHE_RSA_WITH_AES_256_CCM_8" },
+  { 0xC0A4, "TLS_PSK_WITH_AES_128_CCM" },
+  { 0xC0A5, "TLS_PSK_WITH_AES_256_CCM" },
+  { 0xC0A6, "TLS_DHE_PSK_WITH_AES_128_CCM" },
+  { 0xC0A7, "TLS_DHE_PSK_WITH_AES_256_CCM" },
   { 0xC0AC, "TLS_ECDHE_ECDSA_WITH_AES_128_CCM" },
   { 0xC0AD, "TLS_ECDHE_ECDSA_WITH_AES_256_CCM" },
   { 0xC0AE, "TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8" },
@@ -12651,7 +12673,18 @@ static int set_random_bn(unsigned char *psk, unsigned int max_psklen) {
   return res;
 }
 
-static unsigned int tls_lookup_psk(SSL *ssl, const char *identity,
+/* While debugging PSK interactions, you will be tempted to remove these
+ * calls to set_random_bn() for identities that are not found; doing so
+ * will make for cleaner logging.
+ *
+ * However, the reason that we do things this way is to prevent an information
+ * disclosure leak about valid vs invalid PSK hints/names.  By saying "yes,
+ * we know of that PSK identity" while deliberately providing mismatched/random
+ * data, we still cause the TLS handshake to fail (due to decoding issues,
+ * e.g. "decryption failed" or "bad record MAC"), but the TLS alert sent to
+ * the client will be more generic, less PSK-specific.
+ */
+static unsigned int tls_lookup_psk_cb(SSL *ssl, const char *identity,
     unsigned char *psk, unsigned int max_psklen) {
   const void *v = NULL;
   BIGNUM *bn = NULL;
@@ -15340,7 +15373,7 @@ MODRET set_tlspresharedkey(cmd_rec *cmd) {
     pr_snprintf(buf, sizeof(buf)-1, "%u", (unsigned int) PSK_MAX_IDENTITY_LEN);
 
     CONF_ERROR(cmd, pstrcat(cmd->tmp_pool,
-      "TLSPreSharedKey identity '", identity, "' exceed maximum length ",
+      "TLSPreSharedKey identity '", identity, "' exceeds maximum length ",
       buf, path, NULL))
   }
 
@@ -15905,7 +15938,7 @@ MODRET set_tlssessionticketkeys(cmd_rec *cmd) {
       /* Note that we need at least ONE ticket key for session tickets to
        * even work.
        */
-      if (max_nkeys < 2) {
+      if (max_nkeys < 1) {
         CONF_ERROR(cmd, "max key count must be at least 1");
       }
 
@@ -17025,11 +17058,23 @@ static void tls_lookup_dh_params(server_rec *s) {
   }
 }
 
+static int tls_psk_free_bns(const void *key_data, size_t key_datasz,
+    const void *value_data, size_t value_datasz, void *user_data) {
+  BIGNUM *bn;
+
+  /* Values in this table are BIGNUMs, which need to be freed. */
+  bn = (BIGNUM *) value_data;
+  BN_clear_free(bn);
+
+  return 0;
+}
+
 static void tls_lookup_psks(server_rec *s) {
 #if defined(PSK_MAX_PSK_LEN)
   config_rec *c;
 
   if (tls_psks != NULL) {
+    pr_table_do(tls_psks, tls_psk_free_bns, NULL, PR_TABLE_DO_FL_ALL);
     pr_table_empty(tls_psks);
     pr_table_free(tls_psks);
     tls_psks = NULL;
@@ -17132,6 +17177,9 @@ static void tls_lookup_psks(server_rec *s) {
       key_buf[key_len-1] = '\0';
       key_len--;
     }
+
+    pr_trace_msg(trace_channel, 18, "read %d bytes of PSK data from '%s'",
+      key_len, path);
 
     /* Ensure that it is all hex encoded data */
     for (i = 0; i < key_len; i++) {
@@ -17621,7 +17669,23 @@ static int tls_ssl_set_psks(SSL *ssl) {
 
   pr_trace_msg(trace_channel, 9,
     "enabling support for PSK identities (%d)", pr_table_count(tls_psks));
-  SSL_set_psk_server_callback(ssl, tls_lookup_psk);
+
+  SSL_set_psk_server_callback(ssl, tls_lookup_psk_cb);
+
+# if defined(OPENSSL_VERSION_MAJOR) && \
+     OPENSSL_VERSION_MAJOR >= 3
+    /* Enable ephemeral DH key support for PSKs. */
+    if (SSL_set_dh_auto(ssl, 2) != 1) {
+      pr_trace_msg(trace_channel, 1,
+        "error enabling auto ephemeral DH support for PSKs: %s",
+        tls_get_errors());
+    }
+# endif /* OpenSSL 3.x and later */
+
+# if defined(SSL_OP_ALLOW_NO_DHE_KEX)
+    /* Allow for use of PSK without DH. */
+    SSL_set_options(ssl, SSL_OP_ALLOW_NO_DHE_KEX);
+# endif /* SSL_OP_ALLOW_NO_DHE_KEX */
 #endif /* PSK_MAX_PSK_LEN */
 
   return 0;
@@ -19179,7 +19243,23 @@ static int tls_ctx_set_psks(SSL_CTX *ctx) {
       pr_table_count(tls_psks) > 0) {
     pr_trace_msg(trace_channel, 9,
       "enabling support for PSK identities (%d)", pr_table_count(tls_psks));
-    SSL_CTX_set_psk_server_callback(ctx, tls_lookup_psk);
+
+    SSL_CTX_set_psk_server_callback(ctx, tls_lookup_psk_cb);
+
+# if defined(OPENSSL_VERSION_MAJOR) && \
+     OPENSSL_VERSION_MAJOR >= 3
+    /* Enable ephemeral DH key support for PSKs. */
+    if (SSL_CTX_set_dh_auto(ctx, 2) != 1) {
+      pr_trace_msg(trace_channel, 1,
+        "error enabling auto ephemeral DH support for PSKs: %s",
+        tls_get_errors());
+    }
+# endif /* OpenSSL 3.x and later */
+
+# if defined(SSL_OP_ALLOW_NO_DHE_KEX)
+    /* Allow for use of PSK without DH. */
+    SSL_CTX_set_options(ctx, SSL_OP_ALLOW_NO_DHE_KEX);
+# endif /* SSL_OP_ALLOW_NO_DHE_KEX */
   }
 #endif /* PSK_MAX_PSK_LEN */
 
