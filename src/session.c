@@ -87,6 +87,9 @@ static void sess_cleanup(int flags) {
     session.c = NULL;
   }
 
+  /* We are now disconnected from the client. */
+  pr_event_generate("core.disconnected", NULL);
+
   if (is_master == FALSE) {
     log_sess_closed = TRUE;
   }
