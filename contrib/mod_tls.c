@@ -4997,8 +4997,7 @@ static void tls_tlsext_cb(SSL *ssl, int server, int type,
 
         ext_len = (tlsext_data[0] << 8) | tlsext_data[1];
         if (tlsext_datalen >= header_len &&
-            tlsext_datalen == ext_len + 2 &&
-            (ext_len & 1) == 0) {
+            tlsext_datalen == ext_len + 2) {
           int name_type;
           tlsext_data += 2;
 
