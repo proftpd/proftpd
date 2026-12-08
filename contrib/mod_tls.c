@@ -4508,6 +4508,16 @@ static int tls_sni_cb(SSL *ssl, int *alert_desc, void *user_data) {
     return SSL_TLSEXT_ERR_OK;
   }
 
+  /* A resumed session was accepted in the session ID context of the
+   * current server; this is unexpected.
+   */
+  if (SSL_session_reused(ssl) == 1) {
+    tls_log("SNI '%s' selects another server than that of the resumed "
+      "TLS session, rejecting SSL/TLS connection", server_name);
+    *alert_desc = SSL_AD_ACCESS_DENIED;
+    return SSL_TLSEXT_ERR_ALERT_FATAL;
+  }
+
   /* First, check to see whether mod_tls is even enabled for the named
    * vhost.
    */
