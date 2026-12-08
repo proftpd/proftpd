@@ -5198,6 +5198,7 @@ MODRET core_host(cmd_rec *cmd) {
    *   mod_exec
    *   mod_facts
    *   mod_ident
+   *   mod_ifsession
    *   mod_ldap
    *   mod_log
    *   mod_log_forensic
@@ -5222,7 +5223,6 @@ MODRET core_host(cmd_rec *cmd) {
    *   mod_auth_pam
    *   mod_ctrls_admin
    *   mod_dynmasq
-   *   mod_ifsession
    *   mod_ifversion
    *   mod_load
    *   mod_readme

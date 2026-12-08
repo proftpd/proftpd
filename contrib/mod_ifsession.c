@@ -1186,7 +1186,7 @@ MODRET ifsess_post_user(cmd_rec *cmd) {
   return PR_DECLINED(cmd);
 }
 
-/* Event handlers
+/* Event listeners
  */
 
 static void ifsess_chroot_ev(const void *event_data, void *user_data) {
@@ -1234,6 +1234,31 @@ static void ifsess_postparse_ev(const void *event_data, void *user_data) {
   return;
 }
 
+static void ifsess_sess_reinit_ev(const void *event_data, void *user_data) {
+  int res;
+
+  /* A HOST command changed the main_server pointer; reinitialize ourselves. */
+
+  pr_event_unregister(&ifsession_module, "core.chroot", ifsess_chroot_ev);
+  pr_event_unregister(&ifsession_module, "core.session-reinit",
+    ifsess_sess_reinit_ev);
+
+  /* Reset our session state. */
+  ifsess_merged = FALSE;
+  ifsess_opts = 0UL;
+
+  if (displaylogin_fh != NULL) {
+    (void) pr_fsio_close(displaylogin_fh);
+    displaylogin_fh = NULL;
+  }
+
+  res = ifsess_sess_init();
+  if (res < 0) {
+    pr_session_disconnect(&ifsession_module,
+      PR_SESS_DISCONNECT_SESSION_INIT_FAILED, NULL);
+  }
+}
+
 /* Initialization routines
  */
 
@@ -1254,6 +1279,8 @@ static int ifsess_sess_init(void) {
 
   pr_event_register(&ifsession_module, "core.chroot",
     ifsess_chroot_ev, NULL);
+  pr_event_register(&ifsession_module, "core.session-reinit",
+    ifsess_sess_reinit_ev, NULL);
 
   c = find_config(main_server->conf, CONF_PARAM, "IfSessionOptions", FALSE);
   while (c != NULL) {
