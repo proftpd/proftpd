@@ -609,6 +609,51 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
+  tls_tlsv12_pre_shared_key_with_sni_different_host => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  tls_tlsv12_pre_shared_key_with_sni_same_host => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  tls_tlsv12_pre_shared_key_mismatched_key => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  tls_tlsv12_pre_shared_key_and_ticket_with_sni_different_hosts => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  tls_tlsv13_pre_shared_key_with_sni_different_host => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  tls_tlsv13_pre_shared_key_with_sni_same_host => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  tls_tlsv13_reused_session_ticket_with_sni_different_host => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  tls_tlsv13_pre_shared_key_mismatched_key => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  tls_tlsv13_reused_session_ticket_with_sni_same_host => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
 };
 
 sub new {
@@ -17924,6 +17969,2215 @@ sub tls_stor_tlsv13_no_data_conn_session_ticket_issue2367 {
   if ($@) {
     $ex = $@ unless $ex;
   }
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_tlsv12_pre_shared_key_with_sni_different_host {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # Generated using:
+  #
+  #  openssl rand 64 -out t/etc/modules/mod_tls/psk.dat -hex
+  #  openssl rand 64 -out t/etc/modules/mod_tls/psk2.dat -hex
+
+  my $psk1_file = File::Spec->rel2abs('t/etc/modules/mod_tls/psk.dat');
+  my $psk1_hint = 'MyPSKHint';
+
+  my $psk1_data;
+
+  if (open(my $fh, "< $psk1_file")) {
+    local $/;
+    my $data = <$fh>;
+    close($fh);
+
+    # Trim any trailing newlines
+    $data =~ s/\r?\n$//;
+
+    # IO::Socket::SSL needs this data as binary, not hext
+    $psk1_data = pack('H*', $data);
+
+  } else {
+    die("Can't read $psk1_file: $!");
+  }
+
+  unless (chmod(0640, $psk1_file)) {
+    die("Can't set perms on $psk1_file: $!");
+  }
+
+  my $psk2_file = File::Spec->rel2abs('t/etc/modules/mod_tls/psk2.dat');
+  my $psk2_hint = 'OtherPSKHint';
+
+  unless (chmod(0640, $psk2_file)) {
+    die("Can't set perms on $psk2_file: $!");
+  }
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'bindings:20 tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.2
+    TLSOptions EnableDiags
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+
+  # We want this to be the first config used for the TLS handshake
+  DefaultServer on
+
+  <IfModule mod_tls.c>
+    TLSPreSharedKey $psk1_hint hex:$psk1_file
+  </IfModule>
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  <IfModule mod_tls.c>
+    TLSPreSharedKey $psk2_hint hex:$psk2_file
+  </IfModule>
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      my $ssl_opts = {
+        SSL_version => 'TLSv1_2',
+
+        SSL_ca_file => $ca_cert,
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+
+        # Disable verification of the CN in the server cert
+        SSL_verifycn_scheme => 'none',
+
+        SSL_cipher_list => 'PSK',
+        SSL_psk => [$psk1_hint, $psk1_data],
+      };
+
+      my $client_opts = {
+        Croak => 0,
+        Encryption => 'E',
+        Port => $port,
+
+        SSL_hostname => $host,
+        SSL_Client_Certificate => $ssl_opts,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 1;
+
+        # Uncomment this for more
+        # $IO::Socket::SSL::DEBUG = 9;
+      }
+
+      my $client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      if ($client) {
+        die("TLS handshake succeeded unexpectedly");
+      }
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $ok = 0;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /warning: requested PSK identity .*? not configured, providing random fake PSK/) {
+          $ok = 1;
+          last;
+        }
+      }
+
+      close($fh);
+      $self->assert($ok, test_msg("Did not see expected TLSLog message"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_tlsv12_pre_shared_key_with_sni_same_host {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # Generated using:
+  #
+  #  openssl rand 64 -out t/etc/modules/mod_tls/psk.dat -hex
+
+  my $psk_file = File::Spec->rel2abs('t/etc/modules/mod_tls/psk.dat');
+  my $psk_hint = 'MyPSKHint';
+
+  my $psk_data;
+
+  if (open(my $fh, "< $psk_file")) {
+    local $/;
+    my $data = <$fh>;
+    close($fh);
+
+    # Trim any trailing newlines
+    $data =~ s/\r?\n$//;
+
+    # IO::Socket::SSL needs this data as binary, not hext
+    $psk_data = pack('H*', $data);
+
+  } else {
+    die("Can't read $psk_file: $!");
+  }
+
+  unless (chmod(0640, $psk_file)) {
+    die("Can't set perms on $psk_file: $!");
+  }
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'bindings:20 tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSPreSharedKey $psk_hint hex:$psk_file
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.2
+    TLSOptions EnableDiags
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  # We want this to be the first config used for the TLS handshake
+  DefaultServer on
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+</VirtualHost>
+
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      my $ssl_opts = {
+        SSL_version => 'TLSv1_2',
+
+        SSL_ca_file => $ca_cert,
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+
+        # Disable verification of the CN in the server cert
+        SSL_verifycn_scheme => 'none',
+
+        SSL_cipher_list => 'PSK',
+        SSL_psk => [$psk_hint, $psk_data],
+      };
+
+      my $client_opts = {
+        Croak => 1,
+        Encryption => 'E',
+        Port => $port,
+
+        SSL_hostname => $host,
+        SSL_Client_Certificate => $ssl_opts,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 1;
+
+        # Uncomment this for more
+        # $IO::Socket::SSL::DEBUG = 9;
+      }
+
+      my $client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      $client->noop();
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_tlsv12_pre_shared_key_and_ticket_with_sni_different_hosts {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # Generated using:
+  #
+  #  openssl rand 64 -out t/etc/modules/mod_tls/psk.dat -hex
+
+  my $psk_file = File::Spec->rel2abs('t/etc/modules/mod_tls/psk.dat');
+  my $psk_hint = 'MyPSKHint';
+
+  my $psk_data;
+
+  if (open(my $fh, "< $psk_file")) {
+    local $/;
+    my $data = <$fh>;
+    close($fh);
+
+    # Trim any trailing newlines
+    $data =~ s/\r?\n$//;
+
+    # IO::Socket::SSL needs this data as binary, not hext
+    $psk_data = pack('H*', $data);
+
+  } else {
+    die("Can't read $psk_file: $!");
+  }
+
+  unless (chmod(0640, $psk_file)) {
+    die("Can't set perms on $psk_file: $!");
+  }
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'bindings:20 tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSPreSharedKey $psk_hint hex:$psk_file
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.2
+    TLSOptions EnableDiags
+    TLSSessionTickets on
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+
+  # We want this to be the first config used for the TLS handshake
+  DefaultServer on
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # Maintain a client-side session context, and cache, for this test,
+      # across connections.
+      my $sess_cache = IO::Socket::SSL::Session_Cache->new(10);
+
+      my $ssl_ctx = IO::Socket::SSL::SSL_Context->new(
+        SSL_version => 'TLSv1_2',
+
+        SSL_ca_file => $ca_cert,
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+
+        # Disable verification of the CN in the server cert
+        SSL_verifycn_scheme => 'none',
+
+        SSL_cipher_list => 'PSK',
+        SSL_psk => [$psk_hint, $psk_data],
+
+        # Enable client-side session caching
+        SSL_session_cache => $sess_cache,
+
+        # And override the dynamic session key with a static one
+        SSL_session_key => $host,
+      );
+
+      my $client_opts = {
+        Croak => 1,
+        Encryption => 'E',
+        Port => $port,
+        ReuseSession => 1,
+
+        SSL_hostname => $other_host,
+        SSL_reuse_ctx => $ssl_ctx,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 1;
+
+        # Uncomment this for more
+        $IO::Socket::SSL::DEBUG = 3;
+      }
+
+      my $first_client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      unless ($first_client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      $first_client->noop();
+
+      # This DOES send the different SNI in the ClientHello.  HOWEVER,
+      # the reused session ticket encodes its (now different SNI), and
+      # since that ticket is decoded/accepted prior to handling the ClientHello
+      # SNI, the ticket SNI is what appears in the callback.  So yay,
+      # SSL_session_reused() returns 1 in the SNI callback here, but boo our
+      # changed SNI name does not.
+
+      $client_opts->{SSL_hostname} = $host;
+      my $second_client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      unless ($second_client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      $second_client->noop();
+      $second_client->quit();
+      $first_client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $ok = 1;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /received SNI: (.*)?/) {
+          my $sni = $1;
+
+          if ($sni ne $other_host) {
+            $ok = 0;
+            last;
+          }
+        }
+      }
+
+      close($fh);
+      $self->assert($ok, test_msg("Did not see expected trace messages"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_tlsv12_pre_shared_key_mismatched_key {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # Generated using:
+  #
+  #  openssl rand 64 -out t/etc/modules/mod_tls/psk.dat -hex
+
+  my $psk_file = File::Spec->rel2abs('t/etc/modules/mod_tls/psk.dat');
+  my $psk_hint = 'MyPSKHint';
+
+  # For this test, we do not need to use the actual PSK data; we want to
+  # deliberately use the wrong bytes.
+  my $psk_data = 123456790;
+
+  unless (chmod(0640, $psk_file)) {
+    die("Can't set perms on $psk_file: $!");
+  }
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'bindings:20 tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSPreSharedKey $psk_hint hex:$psk_file
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.2
+    TLSOptions EnableDiags
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  # We want this to be the first config used for the TLS handshake
+  DefaultServer on
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+</VirtualHost>
+
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      my $ssl_opts = {
+        SSL_version => 'TLSv1_2',
+
+        SSL_ca_file => $ca_cert,
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+
+        # Disable verification of the CN in the server cert
+        SSL_verifycn_scheme => 'none',
+
+        SSL_cipher_list => 'PSK',
+        SSL_psk => [$psk_hint, $psk_data],
+      };
+
+      my $client_opts = {
+        Croak => 0,
+        Encryption => 'E',
+        Port => $port,
+
+        SSL_hostname => $host,
+        SSL_Client_Certificate => $ssl_opts,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 1;
+
+        # Uncomment this for more
+        # $IO::Socket::SSL::DEBUG = 9;
+      }
+
+      my $client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      if ($client) {
+        die("TLS handshake succeeded unexpectedly");
+      }
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_tlsv13_pre_shared_key_with_sni_different_host {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # Generated using:
+  #
+  #  openssl rand 64 -out t/etc/modules/mod_tls/psk.dat -hex
+  #  openssl rand 64 -out t/etc/modules/mod_tls/psk2.dat -hex
+
+  my $psk1_file = File::Spec->rel2abs('t/etc/modules/mod_tls/psk.dat');
+  my $psk1_hint = 'MyPSKHint';
+
+  my $psk1_data;
+
+  if (open(my $fh, "< $psk1_file")) {
+    local $/;
+    my $data = <$fh>;
+    close($fh);
+
+    # Trim any trailing newlines
+    $data =~ s/\r?\n$//;
+
+    # IO::Socket::SSL needs this data as binary, not hext
+    $psk1_data = pack('H*', $data);
+
+  } else {
+    die("Can't read $psk1_file: $!");
+  }
+
+  unless (chmod(0640, $psk1_file)) {
+    die("Can't set perms on $psk1_file: $!");
+  }
+
+  my $psk2_file = File::Spec->rel2abs('t/etc/modules/mod_tls/psk2.dat');
+  my $psk2_hint = 'OtherPSKHint';
+
+  unless (chmod(0640, $psk2_file)) {
+    die("Can't set perms on $psk2_file: $!");
+  }
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'bindings:20 tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.3
+    TLSOptions EnableDiags
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+
+  # We want this to be the first config used for the TLS handshake
+  DefaultServer on
+
+  <IfModule mod_tls.c>
+    TLSPreSharedKey $psk1_hint hex:$psk1_file
+  </IfModule>
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  <IfModule mod_tls.c>
+    TLSPreSharedKey $psk2_hint hex:$psk2_file
+  </IfModule>
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # For this test, we use the external PSK for our initial vhost, but
+      # our SNI is for a different vhost, with different external PSK.
+      # This should fail.
+
+      my $ssl_opts = {
+        SSL_version => 'TLSv1_3',
+
+        SSL_ca_file => $ca_cert,
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+
+        # Disable verification of the CN in the server cert
+        SSL_verifycn_scheme => 'none',
+
+        # Here is where we force the use of our external PSK for TLS 1.3
+        # sessions.
+        SSL_create_ctx_callback => sub {
+          my $ctx = shift;
+
+          # Attach TLS 1.3 external PSK callback
+          Net::SSLeay::CTX_set_psk_use_session_callback($ctx, sub {
+            my ($ssl, $md) = @_;
+
+            my $sess = Net::SSLeay::SESSION_new();
+
+            # Manual lookup for TLS_AES_128_GCM_SHA256 cipher
+            my $cipher = Net::SSLeay::CIPHER_find($ssl, pack('n', 0x1301));
+
+            # Provide the PSK data for the SNI named vhost
+            Net::SSLeay::SESSION_set1_master_key($sess, $psk1_data);
+            Net::SSLeay::SESSION_set_cipher($sess, $cipher);
+            Net::SSLeay::SESSION_set_protocol_version($sess,
+              Net::SSLeay::TLS1_3_VERSION());
+
+            return (1, $psk1_hint, $sess);
+          });
+
+          return $ctx;
+        },
+      };
+
+      my $client_opts = {
+        Port => $port,
+        Encryption => 'E',
+        Croak => 0,
+
+        SSL_hostname => $host,
+        SSL_Client_Certificate => $ssl_opts,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 1;
+
+        # Uncomment this for more
+        # $IO::Socket::SSL::DEBUG = 9;
+      }
+
+      my $client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      if ($client) {
+        die("TLS handshake succeeded unexpectedly");
+      }
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $ok = 0;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /client used PSK identity .*? but new SNI host has no such PSK/) {
+          $ok = 1;
+          last;
+        }
+      }
+
+      close($fh);
+      $self->assert($ok, test_msg("Did not see expected TLSLog message"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_tlsv13_pre_shared_key_with_sni_same_host {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # Generated using:
+  #
+  #  openssl rand 64 -out t/etc/modules/mod_tls/psk.dat -hex
+
+  my $psk_file = File::Spec->rel2abs('t/etc/modules/mod_tls/psk.dat');
+  my $psk_hint = 'MyPSKHint';
+
+  my $psk_data;
+
+  if (open(my $fh, "< $psk_file")) {
+    local $/;
+    my $data = <$fh>;
+    close($fh);
+
+    # Trim any trailing newlines
+    $data =~ s/\r?\n$//;
+
+    # IO::Socket::SSL needs this data as binary, not hext
+    $psk_data = pack('H*', $data);
+
+  } else {
+    die("Can't read $psk_file: $!");
+  }
+
+  unless (chmod(0640, $psk_file)) {
+    die("Can't set perms on $psk_file: $!");
+  }
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'bindings:20 tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSPreSharedKey $psk_hint hex:$psk_file
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.3
+    TLSOptions EnableDiags
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  # We want this to be the first config used for the TLS handshake
+  DefaultServer on
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+</VirtualHost>
+
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # For this test, we use the external PSK for our initial vhost, but
+      # our SNI is for a different vhost, which has the same PSK.  This should
+      # work.
+
+      my $ssl_opts = {
+        SSL_version => 'TLSv1_3',
+
+        SSL_ca_file => $ca_cert,
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+
+        # Disable verification of the CN in the server cert
+        SSL_verifycn_scheme => 'none',
+
+        # Here is where we force the use of our external PSK for TLS 1.3
+        # sessions.
+        SSL_create_ctx_callback => sub {
+          my $ctx = shift;
+
+          # Attach TLS 1.3 external PSK callback
+          Net::SSLeay::CTX_set_psk_use_session_callback($ctx, sub {
+            my ($ssl, $md) = @_;
+
+            my $sess = Net::SSLeay::SESSION_new();
+
+            # Manual lookup for TLS_AES_128_GCM_SHA256 cipher
+            my $cipher = Net::SSLeay::CIPHER_find($ssl, pack('n', 0x1301));
+
+            # Provide the PSK data for the SNI named vhost
+            Net::SSLeay::SESSION_set1_master_key($sess, $psk_data);
+            Net::SSLeay::SESSION_set_cipher($sess, $cipher);
+            Net::SSLeay::SESSION_set_protocol_version($sess,
+              Net::SSLeay::TLS1_3_VERSION());
+
+            return (1, $psk_hint, $sess);
+          });
+
+          return $ctx;
+        },
+      };
+
+      my $client_opts = {
+        Port => $port,
+        Encryption => 'E',
+        Croak => 1,
+
+        SSL_hostname => $host,
+        SSL_Client_Certificate => $ssl_opts,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 1;
+
+        # Uncomment this for more
+        # $IO::Socket::SSL::DEBUG = 9;
+      }
+
+      my $client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      $client->noop();
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_tlsv13_pre_shared_key_mismatched_key {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # Generated using:
+  #
+  #  openssl rand 64 -out t/etc/modules/mod_tls/psk.dat -hex
+
+  my $psk_file = File::Spec->rel2abs('t/etc/modules/mod_tls/psk.dat');
+  my $psk_hint = 'MyPSKHint';
+
+  # For this test, we do not need to use the actual PSK data; we want to
+  # deliberately use the wrong bytes.
+  my $psk_data = 123456790;
+
+  unless (chmod(0640, $psk_file)) {
+    die("Can't set perms on $psk_file: $!");
+  }
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'bindings:20 tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSPreSharedKey $psk_hint hex:$psk_file
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.3
+    TLSOptions EnableDiags
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  # We want this to be the first config used for the TLS handshake
+  DefaultServer on
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+</VirtualHost>
+
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # For this test, we use the external PSK for our initial vhost, but
+      # our SNI is for a different vhost, which has the same PSK.  This should
+      # work.
+
+      my $ssl_opts = {
+        SSL_version => 'TLSv1_3',
+
+        SSL_ca_file => $ca_cert,
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+
+        # Disable verification of the CN in the server cert
+        SSL_verifycn_scheme => 'none',
+
+        # Here is where we force the use of our external PSK for TLS 1.3
+        # sessions.
+        SSL_create_ctx_callback => sub {
+          my $ctx = shift;
+
+          # Attach TLS 1.3 external PSK callback
+          Net::SSLeay::CTX_set_psk_use_session_callback($ctx, sub {
+            my ($ssl, $md) = @_;
+
+            my $sess = Net::SSLeay::SESSION_new();
+
+            # Manual lookup for TLS_AES_128_GCM_SHA256 cipher
+            my $cipher = Net::SSLeay::CIPHER_find($ssl, pack('n', 0x1301));
+
+            # Provide the PSK data for the SNI named vhost
+            Net::SSLeay::SESSION_set1_master_key($sess, $psk_data);
+            Net::SSLeay::SESSION_set_cipher($sess, $cipher);
+            Net::SSLeay::SESSION_set_protocol_version($sess,
+              Net::SSLeay::TLS1_3_VERSION());
+
+            return (1, $psk_hint, $sess);
+          });
+
+          return $ctx;
+        },
+      };
+
+      my $client_opts = {
+        Croak => 1,
+        Port => $port,
+        Encryption => 'E',
+
+        SSL_hostname => $host,
+        SSL_Client_Certificate => $ssl_opts,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 1;
+        $IO::Socket::SSL::DEBUG = 3;
+
+        # Uncomment this for more
+        # $IO::Socket::SSL::DEBUG = 9;
+      }
+
+      # This should appear to succeed, due to the silent fallback to
+      # traditional server certificate authentication.  We will know that our
+      # external PSK failed if we did indeed receive the server's certificate.
+
+      my $client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      unless (defined($client->peer_certificate())) {
+        die("Mismatched TLS 1.3 external PSK did not fall back to server cert auth as expected");
+      }
+
+      $client->noop();
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_tlsv13_reused_session_ticket_with_sni_different_host {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # Generated using:
+  #
+  #  openssl rand 64 -out t/etc/modules/mod_tls/psk.dat -hex
+
+  my $psk_file = File::Spec->rel2abs('t/etc/modules/mod_tls/psk.dat');
+  my $psk_hint = 'MyPSKHint';
+
+  my $psk_data;
+
+  if (open(my $fh, "< $psk_file")) {
+    local $/;
+    my $data = <$fh>;
+    close($fh);
+
+    # Trim any trailing newlines
+    $data =~ s/\r?\n$//;
+
+    # IO::Socket::SSL needs this data as binary, not hext
+    $psk_data = pack('H*', $data);
+
+  } else {
+    die("Can't read $psk_file: $!");
+  }
+
+  unless (chmod(0640, $psk_file)) {
+    die("Can't set perms on $psk_file: $!");
+  }
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'bindings:20 tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+
+    # We configure external PSKs, even though the clients will not use them
+    #
+    # Useful for logging, especially when I get around to implementing
+    # SSL_CTX_set_psk_find_session_callback for TLS 1.3 PSKs.
+    TLSPreSharedKey $psk_hint hex:$psk_file
+
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.3
+    TLSOptions EnableDiags
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+
+  # We want this to be the first config used for the TLS handshake
+  DefaultServer on
+
+  <IfModule mod_tls.c>
+    TLSOptions UseImplicitSSL
+  </IfModule>
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias test.foo.bar.baz
+  ServerName "Third Rail"
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # Maintain a client-side session cache, for this test, across connections.
+      my $sess_cache = IO::Socket::SSL::Session_Cache->new(10);
+
+      my $ssl_opts = {
+        PeerAddr => '127.0.0.1',
+        PeerPort => $port,
+
+        SSL_version => 'TLSv1_3',
+        SSL_hostname => $host,
+
+        SSL_ca_file => $ca_cert,
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+
+        # Disable verification of the CN in the server cert
+        SSL_verifycn_scheme => 'none',
+
+        # Enable client-side session caching
+        SSL_session_cache => $sess_cache,
+        SSL_session_key => 'castaglia',
+      };
+
+      # We'll use IO::Socket::SSL directly, to avoid Net::FTPSSL's own
+      # session caching shenanigans.
+
+      if ($ENV{TEST_VERBOSE}) {
+        $IO::Socket::SSL::DEBUG = 3;
+
+        # Uncomment this for more
+        # $IO::Socket::SSL::DEBUG = 9;
+      }
+
+      my $first_client = IO::Socket::SSL->new(%$ssl_opts);
+      unless ($first_client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      # Read the banner
+      my $banner = <$first_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received banner: $banner";
+      }
+
+      my $cmd = "NOOP\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $first_client->print($cmd);
+      $first_client->flush();
+
+      my $resp = <$first_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      # Deliberately use a different SNI for the second connection
+      $ssl_opts->{SSL_hostname} = 'test.foo.bar.baz';
+
+      my $second_client = IO::Socket::SSL->new(%$ssl_opts);
+      unless ($second_client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      # Read the banner
+      $banner = <$second_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received banner: $banner";
+      }
+
+      $cmd = "NOOP\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $second_client->print($cmd);
+      $second_client->flush();
+
+      $resp = <$second_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      $cmd = "QUIT\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $second_client->print($cmd);
+      $second_client->flush();
+
+      $resp = <$second_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      $cmd = "QUIT\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $first_client->print($cmd);
+      $first_client->flush();
+
+      $resp = <$first_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      $first_client->close();
+      $second_client->close();
+
+      # Even though the TLS 1.3 session ticket is reused across vhosts,
+      # we do expect it to work, i.e. to not cause the handshake to fail.
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_tlsv13_reused_session_ticket_with_sni_same_host {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # Generated using:
+  #
+  #  openssl rand 64 -out t/etc/modules/mod_tls/psk.dat -hex
+
+  my $psk_file = File::Spec->rel2abs('t/etc/modules/mod_tls/psk.dat');
+  my $psk_hint = 'MyPSKHint';
+
+  my $psk_data;
+
+  if (open(my $fh, "< $psk_file")) {
+    local $/;
+    my $data = <$fh>;
+    close($fh);
+
+    # Trim any trailing newlines
+    $data =~ s/\r?\n$//;
+
+    # IO::Socket::SSL needs this data as binary, not hext
+    $psk_data = pack('H*', $data);
+
+  } else {
+    die("Can't read $psk_file: $!");
+  }
+
+  unless (chmod(0640, $psk_file)) {
+    die("Can't set perms on $psk_file: $!");
+  }
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'bindings:20 tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+
+    # We configure external PSKs, even though the clients will not use them
+    #
+    # Useful for logging, especially when I get around to implementing
+    # SSL_CTX_set_psk_find_session_callback for TLS 1.3 PSKs.
+    TLSPreSharedKey $psk_hint hex:$psk_file
+
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.3
+    TLSOptions EnableDiags
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  # We want this to be the first config used for the TLS handshake
+  DefaultServer on
+
+  <IfModule mod_tls.c>
+    TLSOptions UseImplicitSSL
+  </IfModule>
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias test.foo.bar.baz
+  ServerName "Third Rail"
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # Maintain a client-side session cache, for this test, across connections.
+      my $sess_cache = IO::Socket::SSL::Session_Cache->new(10);
+
+      my $ssl_opts = {
+        PeerAddr => '127.0.0.1',
+        PeerPort => $port,
+
+        SSL_version => 'TLSv1_3',
+        SSL_hostname => $host,
+
+        SSL_ca_file => $ca_cert,
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+
+        # Disable verification of the CN in the server cert
+        SSL_verifycn_scheme => 'none',
+
+        # Enable client-side session caching
+        SSL_session_cache => $sess_cache,
+        SSL_session_key => 'castaglia',
+      };
+
+      # We'll use IO::Socket::SSL directly, to avoid Net::FTPSSL's own
+      # session caching shenanigans.
+
+      if ($ENV{TEST_VERBOSE}) {
+        $IO::Socket::SSL::DEBUG = 3;
+
+        # Uncomment this for more
+        # $IO::Socket::SSL::DEBUG = 9;
+      }
+
+      my $first_client = IO::Socket::SSL->new(%$ssl_opts);
+      unless ($first_client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      # Read the banner
+      my $banner = <$first_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received banner: $banner";
+      }
+
+      my $cmd = "NOOP\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $first_client->print($cmd);
+      $first_client->flush();
+
+      my $resp = <$first_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      my $second_client = IO::Socket::SSL->new(%$ssl_opts);
+      unless ($second_client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      # Read the banner
+      $banner = <$second_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received banner: $banner";
+      }
+
+      $cmd = "NOOP\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $second_client->print($cmd);
+      $second_client->flush();
+
+      $resp = <$second_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      $cmd = "QUIT\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $second_client->print($cmd);
+      $second_client->flush();
+
+      $resp = <$second_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      $cmd = "QUIT\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $first_client->print($cmd);
+      $first_client->flush();
+
+      $resp = <$first_client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      $first_client->close();
+      $second_client->close();
+
+      # Even though the TLS 1.3 session ticket is reused across vhosts,
+      # we do expect it to work, i.e. to not cause the handshake to fail.
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
 
   test_cleanup($setup, $ex);
 }
