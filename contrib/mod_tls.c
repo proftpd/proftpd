@@ -699,6 +699,7 @@ static int tls_use_session_tickets = FALSE;
 #if defined(PSK_MAX_PSK_LEN)
 static pr_table_t *tls_psks = NULL;
 # define TLS_MIN_PSK_LEN	20
+# define TLS_PSK_EX_DATA_IDX	11
 #endif /* PSK support */
 
 /* Timeout given for TLS handshakes.  The default is 5 minutes. */
@@ -12292,6 +12293,14 @@ static unsigned int tls_lookup_psk(SSL *ssl, const char *identity,
 
   pr_trace_msg(trace_channel, 5,
     "found PSK (%d bytes) for identity '%s'", res, identity);
+
+  /* Stash the found identity name in the SSL, for later comparisons. */
+  if (SSL_set_ex_data(ssl, TLS_PSK_EX_DATA_IDX,
+      pstrdup(session.pool, identity)) != 1) {
+    pr_trace_msg(trace_channel, 3,
+      "error stashing found PSK identity '%s': %s", identity, tls_get_errors());
+  }
+
   return res;
 }
 #endif /* PSK_MAX_PSK_LEN */
@@ -17228,10 +17237,32 @@ static int tls_ssl_set_ecdh_curve(SSL *ssl) {
 
 static int tls_ssl_set_psks(SSL *ssl) {
 #if defined(PSK_MAX_PSK_LEN)
+  const char *psk_identity_used = NULL;
+
+  /* Did the client previously successful use an external PSK?  If so, we'll
+   * need to compare it against the new vhost's PSKs, if any.
+   */
+  psk_identity_used = SSL_get_ex_data(ssl, TLS_PSK_EX_DATA_IDX);
+
   if (tls_psks == NULL ||
       pr_table_count(tls_psks) == 0) {
+
+    if (psk_identity_used != NULL) {
+      tls_log("client used PSK identity '%s' but new SNI host has no such PSK",
+        psk_identity_used);
+      return -1;
+    }
+
     SSL_set_psk_server_callback(ssl, NULL);
     return 0;
+  }
+
+  if (psk_identity_used != NULL) {
+    if (pr_table_get(tls_psks, psk_identity_used, NULL) == NULL) {
+      tls_log("client used PSK identity '%s' but new SNI host has no such PSK",
+        psk_identity_used);
+      return -1;
+    }
   }
 
   pr_trace_msg(trace_channel, 9,
