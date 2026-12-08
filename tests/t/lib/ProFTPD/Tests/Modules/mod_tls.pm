@@ -62,6 +62,26 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
+  tls_crl_tlsv12_with_sni_no_client_cert => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
+  tls_crl_tlsv12_with_sni_client_cert_for_wrong_ca => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
+  tls_crl_tlsv13_with_sni_no_client_cert => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
+  tls_crl_tlsv13_with_sni_client_cert_for_wrong_ca => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
   tls_login_with_sni_issue850 => {
     order => ++$order,
     test_class => [qw(forking)],
@@ -1738,6 +1758,897 @@ sub tls_crl_file_multiple_cas_crls_issue1960 {
     $self->assert(qr/certificate revoked/, $ex,
       test_msg("Did not see expected 'certificate revoked' error"));
     $ex = undef;
+  }
+
+  test_cleanup($setup->{log_file}, $ex);
+}
+
+sub tls_crl_tlsv12_with_sni_no_client_cert {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-server-cert.pem');
+  my $client_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-client-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-ca.pem');
+  my $crl_file = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-ca-revoked.pem');
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.2
+    TLSOptions EnableDiags
+
+    # Verifying clients via CRLs only works when verification is
+    # explicitly enabled.
+    TLSCARevocationFile $crl_file
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+
+  # We want this to be the first config used for the TLS handshake.
+  #
+  # Note the lack of TLSVerifyClient here, which suggests the client may
+  # not present a cert.
+
+  DefaultServer on
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  <IfModule mod_tls.c>
+    TLSVerifyClient on
+  </IfModule>
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      my $client;
+
+      eval {
+        # Suppress annoying warning from IO::Socket::SSL.
+        local $SIG{__WARN__} = sub {
+          my $msg = shift;
+          warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+        };
+
+        # IO::Socket::SSL options
+        my $ssl_opts = {
+          SSL_ca_file => $ca_cert,
+          SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+
+          # Disable verification of the CN in the server cert
+          SSL_verifycn_scheme => 'none',
+
+          SSL_hostname => $host,
+        };
+
+        my $client_opts = {
+          Croak => 1,
+          Encryption => 'E',
+          Port => $port,
+          SSL_Client_Certificate => $ssl_opts,
+        };
+
+        if ($ENV{TEST_VERBOSE}) {
+          $client_opts->{Debug} = 1;
+        }
+
+        Net::FTPSSL->new('127.0.0.1', $client_opts);
+      };
+
+      my $ex = $@;
+      unless ($ex) {
+        die("SSL connection succeeded unexpectedly");
+      }
+
+      my $errstr = IO::Socket::SSL::errstr();
+
+      my $expected = 'handshake failure';
+      $self->assert(qr/$expected/, $errstr,
+        test_msg("Expected '$expected', got '$errstr'"));
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $ok = 0;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /peer did not return a certificate/) {
+          $ok = 1;
+          last;
+        }
+      }
+
+      close($fh);
+      $self->assert($ok, test_msg("Did not see expected TLSLog message"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup->{log_file}, $ex);
+}
+
+sub tls_crl_tlsv12_with_sni_client_cert_for_wrong_ca {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-server-cert.pem');
+  my $client_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-client-cert.pem');
+
+  # We deliberately use a CA other than the one that issued the client cert
+  # that will be used, to ensure that proper client cert verification is
+  # occurring using the expected CA.
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.2
+    TLSOptions EnableDiags
+
+    # Note that for these tests, we do not actually need a CRL file; we just
+    # need the non-matching CAs and their client certs.
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+
+  # We want this to be the first config used for the TLS handshake.
+  #
+  # Note the lack of TLSVerifyClient here, which suggests the client may
+  # not present a cert.
+
+  DefaultServer on
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  <IfModule mod_tls.c>
+    TLSVerifyClient on
+  </IfModule>
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # IO::Socket::SSL options
+      my $ssl_opts = {
+        SSL_ca_file => $ca_cert,
+
+        # By telling IO::Socket::SSL to NOT verify the server, it will not
+        # notice/care that the client cert it is told to use does not match
+        # that CA.  Excellent.
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_NONE(),
+
+        SSL_hostname => $host,
+
+        # Deliberately present a client cert for the wrong CA
+        SSL_use_cert => 1,
+        SSL_cert_file => $client_cert,
+        SSL_key_file => $client_cert,
+      };
+
+      my $client_opts = {
+        Croak => 1,
+        Encryption => 'E',
+        Port => $port,
+        SSL_Client_Certificate => $ssl_opts,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 1;
+      }
+
+      eval { Net::FTPSSL->new('127.0.0.1', $client_opts) };
+      unless ($@) {
+        die("TLS handshake succeeded unexpectedly");
+      }
+
+      my $errstr = IO::Socket::SSL::errstr();
+
+      # This alert is coming from the server.
+      my $expected = 'alert unknown ca';
+      $self->assert(qr/$expected/, $errstr,
+        test_msg("Expected '$expected', got '$errstr'"));
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $ok = 0;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /certificate verify failed/) {
+          $ok = 1;
+          last;
+        }
+      }
+
+      close($fh);
+      $self->assert($ok, test_msg("Did not see expected TLSLog message"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup->{log_file}, $ex);
+}
+
+sub tls_crl_tlsv13_with_sni_no_client_cert {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-server-cert.pem');
+  my $client_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-client-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-ca.pem');
+  my $crl_file = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-ca-revoked.pem');
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.3
+    TLSOptions EnableDiags
+
+    # Verifying clients via CRLs only works when verification is
+    # explicitly enabled.
+    TLSCARevocationFile $crl_file
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+
+  # We want this to be the first config used for the TLS handshake.
+  #
+  # Note the lack of TLSVerifyClient here, which suggests the client may
+  # not present a cert.
+
+  DefaultServer on
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  <IfModule mod_tls.c>
+    TLSVerifyClient on
+  </IfModule>
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # IO::Socket::SSL options
+      my $ssl_opts = {
+        SSL_version => 'TLSv1_3',
+
+        SSL_ca_file => $ca_cert,
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+
+        # Disable verification of the CN in the server cert
+        SSL_verifycn_scheme => 'none',
+
+        SSL_hostname => $host,
+      };
+
+      my $client_opts = {
+        Croak => 1,
+        Encryption => 'E',
+        Port => $port,
+        SSL_Client_Certificate => $ssl_opts,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 1;
+      }
+
+      # Interestingly, using TLS 1.3 means some subtle timing differences
+      # on when the lack of client cert is detected/handled, and how that
+      # manifests on the Perl client side.
+      my $client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      eval { $client->noop() };
+      unless ($@) {
+        die("TLS session still usable unexpectedly");
+      }
+
+      my $errstr = IO::Socket::SSL::errstr();
+
+      # In this case, IO::Socket::SSL doesn't handle the closure well.  Sigh.
+      my $expected = '';
+      $self->assert(qr/$expected/, $errstr,
+        test_msg("Expected '$expected', got '$errstr'"));
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $ok = 0;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /peer did not return a certificate/) {
+          $ok = 1;
+          last;
+        }
+      }
+
+      close($fh);
+      $self->assert($ok, test_msg("Did not see expected TLSLog message"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup->{log_file}, $ex);
+}
+
+sub tls_crl_tlsv13_with_sni_client_cert_for_wrong_ca {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-server-cert.pem');
+  my $client_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/crl-client-cert.pem');
+
+  # We deliberately use a CA other than the one that issued the client cert
+  # that will be used, to ensure that proper client cert verification is
+  # occurring using the expected CA.
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # The key for this issue is the use of:
+  #
+  #   DefaultServer off
+  #   Port 0
+  #
+  # So that the default vhost is DISABLED.
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'tls:30',
+    Port => 0,
+  };
+
+  my $config_opts = {
+    NoDefaultAddress => 1,
+    NoDefaultServer => 1,
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config, $config_opts);
+
+  my $address = '0.0.0.0';
+  my $host = 'castaglia';
+  my $other_host = 'ftp.nospam.org';
+
+  # Configure name-based <VirtualHost> sections for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSRSACertificateFile $server_cert
+    TLSCACertificateFile $ca_cert
+    TLSProtocol TLSv1.3
+    TLSOptions EnableDiags
+
+    # Note that for these tests, we do not actually need a CRL file; we just
+    # need the non-matching CAs and their client certs.
+  </IfModule>
+</Global>
+
+# Currently, ordering of appearance of these vhosts matters, with regard to
+# which vhost starts off as the initial vhost settings for a TLS handshake.
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $other_host
+
+  # We want this to be the first config used for the TLS handshake.
+  #
+  # Note the lack of TLSVerifyClient here, which suggests the client may
+  # not present a cert.
+
+  DefaultServer on
+</VirtualHost>
+
+<VirtualHost $address>
+  Port $port
+  ServerAlias $host
+  ServerName "Alias-based ProFTPD"
+
+  <IfModule mod_tls.c>
+    TLSVerifyClient on
+  </IfModule>
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # IO::Socket::SSL options
+      my $ssl_opts = {
+        SSL_version => 'TLSv1_3',
+
+        # By telling IO::Socket::SSL to NOT verify the server, it will not
+        # notice/care that the client cert it is told to use does not match
+        # that CA.  Excellent.
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_NONE(),
+
+        SSL_hostname => $host,
+
+        # Deliberately present a client cert for the wrong CA
+        SSL_use_cert => 1,
+        SSL_cert_file => $client_cert,
+        SSL_key_file => $client_cert,
+      };
+
+      my $client_opts = {
+        Croak => 1,
+        Encryption => 'E',
+        Port => $port,
+        SSL_Client_Certificate => $ssl_opts,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 1;
+      }
+
+      # Interestingly, using TLS 1.3 means some subtle timing differences
+      # on when the wrong client cert is detected/handled, and how that
+      # manifests on the Perl client side.
+      my $client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      eval { $client->noop() };
+      unless ($@) {
+        die("TLS session still usable unexpectedly");
+      }
+
+      my $errstr = IO::Socket::SSL::errstr();
+
+      # In this case, IO::Socket::SSL doesn't handle the closure well.  Sigh.
+      my $expected = '';
+      $self->assert(qr/$expected/, $errstr,
+        test_msg("Expected '$expected', got '$errstr'"));
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $ok = 0;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /certificate verify failed/) {
+          $ok = 1;
+          last;
+        }
+      }
+
+      close($fh);
+      $self->assert($ok, test_msg("Did not see expected TLSLog message"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
   }
 
   test_cleanup($setup->{log_file}, $ex);
