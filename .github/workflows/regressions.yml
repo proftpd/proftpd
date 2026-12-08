@@ -112,6 +112,7 @@ jobs:
             libfile-copy-recursive-perl \
             libfile-path-tiny-perl \
             libfile-spec-native-perl \
+            libjson-perl \
             libmime-base32-perl \
             libnet-address-ip-local-perl \
             libnet-snmp-perl \
