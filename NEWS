@@ -32,6 +32,8 @@
 - Issue 2518 - FTP PROT command after CCC should be handled more carefully.
 - Issue 2541 - Multiple concurrent clients can race to upload to the same file
   when AllowOverwrite is off and corrupt the file.
+- Issue 2558 - TLS session on control connection closed abruptly without
+  proper TLS shutdown due to regression.
 
 1.3.9f - Released 18-Nov-2026
 --------------------------------
