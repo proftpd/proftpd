@@ -403,9 +403,21 @@ static unsigned char wrap2_match_string(const char *tok, const char *str) {
   size_t len;
 
   if (tok[0] == '.') {
+    size_t str_len, tok_len;
+
     /* Suffix */
-    len = strlen(str) - strlen(tok);
-    return (len > 0 && (strcasecmp(tok, str + len) == 0));
+    str_len = strlen(str);
+    tok_len = strlen(tok);
+
+    if (str_len <= tok_len) {
+      pr_trace_msg(trace_channel, 11,
+        "pattern '%s' length exceeds string '%s' length, skipping", tok,
+        str);
+      return FALSE;
+    }
+
+    len = str_len - tok_len;
+    return (strcasecmp(tok, str + len) == 0);
 
   } else if (strcasecmp(tok, "ALL") == 0) {
     /* ALL: match any */
