@@ -15905,8 +15905,102 @@ MODRET set_tlsverifyserver(cmd_rec *cmd) {
   return PR_HANDLED(cmd);
 }
 
-/* Event handlers
+/* Event listeners
  */
+
+/* This event happens AFTER the "core.exit" event, after the core engine has
+ * closed it sockets.  Thus this is when any remaining cleanup should occur;
+ * see Issue #2558.
+ */
+static void tls_disconnected_ev(const void *event_data, void *user_data) {
+  /* OpenSSL cleanup */
+  tls_cleanup(0);
+
+  /* Done with the NetIO objects.  Note that we only really need to
+   * destroy the data channel NetIO object; the control channel NetIO
+   * object is allocated out of the permanent pool, in the daemon process,
+   * and thus we have a read-only copy.
+   */
+
+  if (tls_ctrl_netio != NULL) {
+    pr_unregister_netio(PR_NETIO_STRM_CTRL);
+    destroy_pool(tls_ctrl_netio->pool);
+    tls_ctrl_netio = NULL;
+  }
+
+  if (tls_data_netio != NULL) {
+    pr_unregister_netio(PR_NETIO_STRM_DATA);
+    destroy_pool(tls_data_netio->pool);
+    tls_data_netio = NULL;
+  }
+
+  tls_closelog();
+}
+
+/* Daemon PID */
+extern pid_t mpid;
+
+static void tls_exit_ev(const void *event_data, void *user_data) {
+  if (ssl_ctx != NULL) {
+    time_t now;
+
+    /* Help out with the TLS session cache grooming by flushing any
+     * expired sessions out right now.  The client is closing its
+     * connection to us anyway, so some additional latency here shouldn't
+     * be noticed.  Right?
+     */
+    now = time(NULL);
+    SSL_CTX_flush_sessions(ssl_ctx, (long) now);
+  }
+
+  /* If diags are enabled, log some OpenSSL stats. */
+  if (ssl_ctx != NULL &&
+      (tls_opts & TLS_OPT_ENABLE_DIAGS)) {
+    long res;
+
+    res = SSL_CTX_sess_accept(ssl_ctx);
+    tls_log("[stat]: SSL/TLS sessions attempted: %ld", res);
+
+    res = SSL_CTX_sess_accept_good(ssl_ctx);
+    tls_log("[stat]: SSL/TLS sessions established: %ld", res);
+
+    res = SSL_CTX_sess_accept_renegotiate(ssl_ctx);
+    tls_log("[stat]: SSL/TLS sessions renegotiated: %ld", res);
+
+    res = SSL_CTX_sess_hits(ssl_ctx);
+    tls_log("[stat]: SSL/TLS sessions resumed: %ld", res);
+
+    res = SSL_CTX_sess_number(ssl_ctx);
+    tls_log("[stat]: SSL/TLS sessions in cache: %ld", res);
+
+    res = SSL_CTX_sess_cb_hits(ssl_ctx);
+    tls_log("[stat]: SSL/TLS session cache hits: %ld", res);
+
+    res = SSL_CTX_sess_misses(ssl_ctx);
+    tls_log("[stat]: SSL/TLS session cache misses: %ld", res);
+
+    res = SSL_CTX_sess_timeouts(ssl_ctx);
+    tls_log("[stat]: SSL/TLS session cache timeouts: %ld", res);
+
+    res = SSL_CTX_sess_cache_full(ssl_ctx);
+    tls_log("[stat]: SSL/TLS session cache size exceeded: %ld", res);
+  }
+
+  if (tls_sni_sess_tab != NULL) {
+    (void) pr_table_empty(tls_sni_sess_tab);
+    (void) pr_table_free(tls_sni_sess_tab);
+    tls_sni_sess_tab = NULL;
+  }
+
+  if (tls_pkey != NULL) {
+    tls_scrub_pkey(tls_pkey);
+    tls_pkey = NULL;
+  }
+
+  if (mpid != getpid()) {
+    tls_scrub_pkeys();
+  }
+}
 
 #if defined(PR_SHARED_MODULE)
 static void tls_mod_unload_ev(const void *event_data, void *user_data) {
@@ -15971,6 +16065,7 @@ static void tls_sess_reinit_ev(const void *event_data, void *user_data) {
 
   /* A HOST command changed the main_server pointer; reinitialize ourselves. */
 
+  pr_event_unregister(&tls_module, "core.disconnected", tls_disconnected_ev);
   pr_event_unregister(&tls_module, "core.exit", tls_exit_ev);
   pr_event_unregister(&tls_module, "core.session-reinit", tls_sess_reinit_ev);
 
@@ -15986,9 +16081,6 @@ static void tls_sess_reinit_ev(const void *event_data, void *user_data) {
       NULL);
   }
 }
-
-/* Daemon PID */
-extern pid_t mpid;
 
 static void tls_shutdown_ev(const void *event_data, void *user_data) {
   if (mpid == getpid()) {
@@ -16072,95 +16164,9 @@ static void tls_restart_ev(const void *event_data, void *user_data) {
   tls_closelog();
 }
 
-static void tls_exit_ev(const void *event_data, void *user_data) {
-
-  if (ssl_ctx != NULL) {
-    time_t now;
-
-    /* Help out with the TLS session cache grooming by flushing any
-     * expired sessions out right now.  The client is closing its
-     * connection to us anyway, so some additional latency here shouldn't
-     * be noticed.  Right?
-     */
-    now = time(NULL);
-    SSL_CTX_flush_sessions(ssl_ctx, (long) now);
-  }
-
-  /* If diags are enabled, log some OpenSSL stats. */
-  if (ssl_ctx != NULL &&
-      (tls_opts & TLS_OPT_ENABLE_DIAGS)) {
-    long res;
-
-    res = SSL_CTX_sess_accept(ssl_ctx);
-    tls_log("[stat]: SSL/TLS sessions attempted: %ld", res);
-
-    res = SSL_CTX_sess_accept_good(ssl_ctx);
-    tls_log("[stat]: SSL/TLS sessions established: %ld", res);
-
-    res = SSL_CTX_sess_accept_renegotiate(ssl_ctx);
-    tls_log("[stat]: SSL/TLS sessions renegotiated: %ld", res);
-
-    res = SSL_CTX_sess_hits(ssl_ctx);
-    tls_log("[stat]: SSL/TLS sessions resumed: %ld", res);
-
-    res = SSL_CTX_sess_number(ssl_ctx);
-    tls_log("[stat]: SSL/TLS sessions in cache: %ld", res);
-
-    res = SSL_CTX_sess_cb_hits(ssl_ctx);
-    tls_log("[stat]: SSL/TLS session cache hits: %ld", res);
-
-    res = SSL_CTX_sess_misses(ssl_ctx);
-    tls_log("[stat]: SSL/TLS session cache misses: %ld", res);
-
-    res = SSL_CTX_sess_timeouts(ssl_ctx);
-    tls_log("[stat]: SSL/TLS session cache timeouts: %ld", res);
-
-    res = SSL_CTX_sess_cache_full(ssl_ctx);
-    tls_log("[stat]: SSL/TLS session cache size exceeded: %ld", res);
-  }
-
-  if (tls_sni_sess_tab != NULL) {
-    (void) pr_table_empty(tls_sni_sess_tab);
-    (void) pr_table_free(tls_sni_sess_tab);
-    tls_sni_sess_tab = NULL;
-  }
-
-  if (tls_pkey != NULL) {
-    tls_scrub_pkey(tls_pkey);
-    tls_pkey = NULL;
-  }
-
-  /* OpenSSL cleanup */
-  tls_cleanup(0);
-
-  /* Done with the NetIO objects.  Note that we only really need to
-   * destroy the data channel NetIO object; the control channel NetIO
-   * object is allocated out of the permanent pool, in the daemon process,
-   * and thus we have a read-only copy.
-   */
-
-  if (tls_ctrl_netio != NULL) {
-    pr_unregister_netio(PR_NETIO_STRM_CTRL);
-    destroy_pool(tls_ctrl_netio->pool);
-    tls_ctrl_netio = NULL;
-  }
-
-  if (tls_data_netio != NULL) {
-    pr_unregister_netio(PR_NETIO_STRM_DATA);
-    destroy_pool(tls_data_netio->pool);
-    tls_data_netio = NULL;
-  }
-
-  if (mpid != getpid()) {
-    tls_scrub_pkeys();
-  }
-
-  tls_closelog();
-}
-
 static void tls_timeout_ev(const void *event_data, void *user_data) {
 
-  if (session.c &&
+  if (session.c != NULL &&
       ctrl_ssl != NULL &&
       (tls_flags & TLS_SESS_ON_CTRL)) {
     /* Try to properly close the TLS session down on the control channel,
@@ -19440,6 +19446,8 @@ static int tls_sess_init(void) {
   /* Install our data channel NetIO handlers. */
   tls_netio_install_data();
 
+  pr_event_register(&tls_module, "core.disconnected", tls_disconnected_ev,
+    NULL);
   pr_event_register(&tls_module, "core.exit", tls_exit_ev, NULL);
 
   /* There are several timeouts which can cause the client to be disconnected;
