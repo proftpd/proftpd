@@ -4513,8 +4513,26 @@ static int tls_sni_cb(SSL *ssl, int *alert_desc, void *user_data) {
    * current server; this is unexpected.
    */
   if (SSL_session_reused(ssl) == 1) {
-    tls_log("SNI '%s' selects another server than that of the resumed "
-      "TLS session, rejecting SSL/TLS connection", server_name);
+    SSL_SESSION *reused_sess;
+    const char *reused_sess_host = NULL;
+
+    reused_sess = SSL_get_session(ssl);
+#if (OPENSSL_VERSION_NUMBER >= 0x10100000L && !defined(HAVE_LIBRESSL))
+    if (reused_sess != NULL) {
+      reused_sess_host = SSL_SESSION_get0_hostname(reused_sess);
+    }
+#endif /* OpenSSL 1.1.x and later, not LibreSSL */
+
+    if (reused_sess_host != NULL) {
+      tls_log("SNI '%s' selects a host other than that of the resumed "
+        "TLS session ('%s'), rejecting SSL/TLS connection", server_name,
+        reused_sess_host);
+
+    } else {
+      tls_log("SNI '%s' selects a host other than that of the resumed "
+        "TLS session, rejecting SSL/TLS connection", server_name);
+    }
+
     *alert_desc = SSL_AD_ACCESS_DENIED;
     return SSL_TLSEXT_ERR_ALERT_FATAL;
   }
@@ -19050,6 +19068,9 @@ static int tls_ctx_set_verify(SSL_CTX *ctx) {
      * in the verify callback, the exceeding of the actual depth.
      */
     SSL_CTX_set_verify_depth(ctx, tls_verify_depth + 1);
+
+  } else {
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
   }
 
   return 0;
@@ -19323,6 +19344,9 @@ static int tls_sess_init(void) {
     tls_log("%s", "error initializing OpenSSL context for this session");
     return -1;
   }
+
+  /* Sessions of other servers must not be resumed here. */
+  tls_ctx_set_session_id_context(main_server, ssl_ctx);
 
 #if !defined(OPENSSL_NO_TLSEXT) && defined(TLSEXT_MAXLEN_host_name)
   SSL_CTX_set_tlsext_servername_callback(ssl_ctx, tls_sni_cb);
