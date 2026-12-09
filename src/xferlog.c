@@ -127,6 +127,14 @@ int xferlog_write(long xfertime, const char *remhost, off_t fsize,
       abort_flag);
   buf[sizeof(buf)-1] = '\0';
 
+  if (len < 0) {
+    /* The line did not fit, and was truncated; make sure it still ends
+     * with a newline.
+     */
+    len = sizeof(buf)-1;
+    buf[len-1] = '\n';
+  }
+
   pr_log_event_generate(PR_LOG_TYPE_XFERLOG, xferlogfd, -1, buf, len);
   destroy_pool(tmp_pool);
 
