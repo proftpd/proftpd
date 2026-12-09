@@ -51,16 +51,28 @@
 # include <openssl/core_names.h>
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+# define MLDSA87_PUBLIC_KEY_SIZE	2592
+# define MLDSA87_SIG_SIZE		4627
+# include <openssl/core_names.h>
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
+
 extern xaset_t *server_list;
 extern module sftp_module;
 
 /* Note: Should this size be made bigger, in light of larger hostkeys? */
-#define SFTP_DEFAULT_HOSTKEY_SZ		4096
-#define SFTP_MAX_SIG_SZ			4096
+#define SFTP_DEFAULT_HOSTKEY_SZ		8192
+#define SFTP_MAX_SIG_SZ			8192
 
 struct sftp_hostkey {
   enum sftp_key_type_e key_type;
-  EVP_PKEY *pkey;
+
+  /* Some hostkey algorithms are comprised of combinations of algorithms,
+   * and some of those combinations are both able to use OpenSSL keys.
+   */
+  EVP_PKEY *pkey, *pkey2;
 
   /* Non-OpenSSL keys */
   unsigned char *ed25519_public_key;
@@ -75,6 +87,12 @@ struct sftp_hostkey {
 
   const unsigned char *key_data;
   uint32_t key_datalen;
+
+  /* Some hostkey algorithms are comprised of combinations of algorithms,
+   * and some of those combinations are both able to use OpenSSL keys.
+   */
+  const unsigned char *key2_data;
+  uint32_t key2_datalen;
 
   /* This will usually not be null; if the key was obtained from a local
    * file, this will point to that file.
@@ -107,6 +125,12 @@ static struct sftp_hostkey *sftp_ecdsa521_hostkey = NULL;
     defined(HAVE_SHA512_OPENSSL)
 static struct sftp_hostkey *sftp_mldsa44_ed25519_hostkey = NULL;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+static struct sftp_hostkey *sftp_mldsa87_p384_hostkey = NULL;
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
 static const char *passphrase_provider = NULL;
 
@@ -220,6 +244,13 @@ static int handle_mldsa44_ed25519_hostkey(pool *p,
   const unsigned char *key_data, uint32_t key_datalen, const char *file_path,
   const char *agent_path);
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+static int handle_mldsa87_p384_hostkey(pool *p,
+  const unsigned char *key_data, uint32_t key_datalen, const char *file_path,
+  const char *agent_path);
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 static int read_openssh_private_key(pool *p, const char *path, int fd,
   const char *passphrase, enum sftp_key_type_e *key_type, EVP_PKEY **pkey,
   unsigned char **key, uint32_t *keylen);
@@ -1628,6 +1659,7 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
     if (res == 0) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
         "error reading %s key: invalid/unsupported key format", pkey_type);
+      EC_POINT_free(point);
       EC_KEY_free(ec);
       return 0;
     }
@@ -1636,7 +1668,6 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
     if (point == NULL) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
         "error reading EC_POINT from public key data: %s", strerror(errno));
-      EC_POINT_free(point);
       EC_KEY_free(ec);
       return 0;
     }
@@ -1761,6 +1792,7 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
     if (res == 0) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
         "error reading %s key: invalid/unsupported key format", pkey_type);
+      EC_POINT_free(point);
       EC_KEY_free(ec);
       return 0;
     }
@@ -1769,7 +1801,6 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
     if (point == NULL) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
         "error reading EC_POINT from public key data: %s", strerror(errno));
-      EC_POINT_free(point);
       EC_KEY_free(ec);
       return 0;
     }
@@ -2033,6 +2064,48 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
         "error reading %s key: invalid key length (%lu, expected %lu)",
         pkey_type, (unsigned long) public_keylen,
         (unsigned long) MLDSA44_ED25519_SIZE);
+      return 0;
+    }
+
+    public_key = palloc(p, public_keylen);
+    res = sftp_msg_read_data2(p, &pkey_data, &pkey_datalen, public_keylen,
+      &public_key);
+    if (res == 0) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error reading %s key: invalid/unsupported key format", pkey_type);
+      return 0;
+    }
+    len += res;
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+  } else if (strcmp(pkey_type, "ssh-mldsa87-p384") == 0) {
+    unsigned char *public_key = NULL;
+    uint32_t public_keylen = 0;
+
+    if (key_type != NULL) {
+      *key_type = SFTP_KEY_MLDSA87_P384;
+    }
+
+    res = sftp_msg_read_int2(p, &pkey_data, &pkey_datalen, &public_keylen);
+    if (res == 0) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error reading %s key: invalid/unsupported key format", pkey_type);
+      return 0;
+    }
+    len += res;
+
+    /* Verify here that the public key length is the expected length,
+     * per Draft: 2592 bytes of MLDSA public key data, followed by the
+     * uncompressed ECDSA public key 'Q'.
+     */
+    if (public_keylen <= MLDSA87_PUBLIC_KEY_SIZE) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error reading %s key: invalid key length (%lu, expected at least %lu)",
+        pkey_type, (unsigned long) public_keylen,
+        (unsigned long) MLDSA87_PUBLIC_KEY_SIZE);
       return 0;
     }
 
@@ -3697,6 +3770,19 @@ static int load_agent_hostkeys(pool *p, const char *path) {
         break;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+      case SFTP_KEY_MLDSA87_P384:
+        if (handle_mldsa87_p384_hostkey(p, agent_key->key_data,
+            agent_key->key_datalen, NULL, path) ==  0) {
+          pr_trace_msg(trace_channel, 4,
+            "using MLDSA87-P384 hostkey from SSH agent at '%s'", path);
+          accepted_nkeys++;
+        }
+        break;
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
+
       default:
         if (handle_hostkey(p, pkey, agent_key->key_data,
             agent_key->key_datalen, NULL, path) == 0) {
@@ -3958,6 +4044,10 @@ static int deserialize_openssh_private_key(pool *p, const char *path,
 
     case SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM:
       pkey_type = "ssh-mldsa44-ed25519@openssh.com";
+      break;
+
+    case SFTP_KEY_MLDSA87_P384:
+      pkey_type = "ssh-mldsa87-p384";
       break;
 
     case SFTP_KEY_UNKNOWN:
@@ -4662,13 +4752,15 @@ static int handle_mldsa44_ed25519_hostkey(pool *p,
     pkey_ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ML_DSA_44, NULL);
     if (pkey_ctx == NULL) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-        "error allocating public key context: %s", sftp_crypto_get_errors());
+        "error allocating MLDSA44 public key context: %s",
+        sftp_crypto_get_errors());
       return -1;
     }
 
     if (EVP_PKEY_keygen_init(pkey_ctx) != 1) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-        "error initializing public key context: %s", sftp_crypto_get_errors());
+        "error initializing MLSDA44 public key context: %s",
+        sftp_crypto_get_errors());
       EVP_PKEY_CTX_free(pkey_ctx);
       return -1;
     }
@@ -4679,7 +4771,7 @@ static int handle_mldsa44_ed25519_hostkey(pool *p,
 
     if (EVP_PKEY_CTX_set_params(pkey_ctx, pkey_params) != 1) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-        "error setting public key context parameters: %s",
+        "error setting MLDSA44 public key context parameters: %s",
         sftp_crypto_get_errors());
       EVP_PKEY_CTX_free(pkey_ctx);
       return -1;
@@ -4687,7 +4779,7 @@ static int handle_mldsa44_ed25519_hostkey(pool *p,
 
     if (EVP_PKEY_generate(pkey_ctx, &pkey) != 1) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-        "error using public key context to generate key: %s",
+        "error using MLDSA44 public key context to generate key: %s",
         sftp_crypto_get_errors());
       EVP_PKEY_CTX_free(pkey_ctx);
       return -1;
@@ -4805,6 +4897,380 @@ static int handle_mldsa44_ed25519_hostkey(pool *p,
   } else if (agent_path != NULL) {
     (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
       "using MLDSA44-Ed25519 hostkey from SSH agent at '%s'", agent_path);
+  }
+
+  return 0;
+}
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+static int handle_mldsa87_p384_hostkey(pool *p,
+    const unsigned char *key_data, uint32_t key_datalen,
+    const char *file_path, const char *agent_path) {
+
+  if (sftp_mldsa87_p384_hostkey != NULL) {
+    /* If we have an existing MLDSA-P384 hostkey, free it up. */
+
+    EVP_PKEY_free(sftp_mldsa87_p384_hostkey->pkey);
+    sftp_mldsa87_p384_hostkey->pkey = NULL;
+    if (sftp_mldsa87_p384_hostkey->key_data != NULL) {
+      pr_memscrub((void *) sftp_mldsa87_p384_hostkey->key_data,
+        sftp_mldsa87_p384_hostkey->key_datalen);
+      sftp_mldsa87_p384_hostkey->key_data = NULL;
+      sftp_mldsa87_p384_hostkey->key_datalen = 0;
+    }
+
+    EVP_PKEY_free(sftp_mldsa87_p384_hostkey->pkey2);
+    sftp_mldsa87_p384_hostkey->pkey2 = NULL;
+    if (sftp_mldsa87_p384_hostkey->key2_data != NULL) {
+      pr_memscrub((void *) sftp_mldsa87_p384_hostkey->key2_data,
+        sftp_mldsa87_p384_hostkey->key2_datalen);
+      sftp_mldsa87_p384_hostkey->key2_data = NULL;
+      sftp_mldsa87_p384_hostkey->key2_datalen = 0;
+    }
+
+    sftp_mldsa87_p384_hostkey->file_path = NULL;
+    sftp_mldsa87_p384_hostkey->agent_path = NULL;
+
+  } else {
+    sftp_mldsa87_p384_hostkey = pcalloc(p, sizeof(struct sftp_hostkey));
+  }
+
+  sftp_mldsa87_p384_hostkey->key_type = SFTP_KEY_MLDSA87_P384;
+
+  /* If the key data came from an SSH agent, then it is only the public key
+   * data; the private key will obviously stay in the agent.
+   */
+
+  if (agent_path == NULL) {
+    EVP_PKEY_CTX *pkey_ctx;
+    OSSL_PARAM pkey_params[2];
+    EVP_PKEY *pkey = NULL, *pkey2 = NULL, *ec_pkey = NULL;
+    EC_KEY *ec_key = NULL;
+    EC_POINT *ec_point = NULL;
+    const EC_GROUP *ec_group = NULL;
+    BIGNUM *ec_priv = NULL;
+    unsigned char *buf = NULL, *tmp_ptr;
+    uint32_t buflen = 0, tmp_len;
+
+    /* As a hybrid composite key, we need to handle the secret key portions for
+     * both the MLDSA87 key, and the ECDSA key.
+     *
+     * We expect the provided data to be: 32 bytes of MLDSA87 seed data,
+     * followed by the ECDSA 'd' private value.  With these, we should be able
+     * to compute the corresponding public keys.
+     */
+
+    /* MLDSA87 key.  Note that to obtain the public key bytes, we'll need
+     * to use the provided 32 byte seed to compute them.
+     *
+     * To use this 32 bytes seed to generate the MLDSA87 public key
+     * deterministically, we have to use EVP_PKEY_CTX_set_params(3) after
+     * calling EVP_PKEY_keygen_init(3).
+     */
+
+    pkey_ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ML_DSA_87, NULL);
+    if (pkey_ctx == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error allocating MLDSA87 public key context: %s",
+        sftp_crypto_get_errors());
+      return -1;
+    }
+
+    if (EVP_PKEY_keygen_init(pkey_ctx) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error initializing MLDSA87 public key context: %s",
+        sftp_crypto_get_errors());
+      EVP_PKEY_CTX_free(pkey_ctx);
+      return -1;
+    }
+
+    pkey_params[0] = OSSL_PARAM_construct_octet_string(
+      OSSL_PKEY_PARAM_ML_DSA_SEED, (unsigned char *) key_data, 32);
+    pkey_params[1] = OSSL_PARAM_construct_end();
+
+    if (EVP_PKEY_CTX_set_params(pkey_ctx, pkey_params) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error setting MLDSA87 public key context parameters: %s",
+        sftp_crypto_get_errors());
+      EVP_PKEY_CTX_free(pkey_ctx);
+      return -1;
+    }
+
+    if (EVP_PKEY_generate(pkey_ctx, &pkey) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error using MLDSA87 public key context to generate key: %s",
+        sftp_crypto_get_errors());
+      EVP_PKEY_CTX_free(pkey_ctx);
+      return -1;
+    }
+
+    EVP_PKEY_CTX_free(pkey_ctx);
+
+    sftp_mldsa87_p384_hostkey->pkey = pkey;
+    sftp_mldsa87_p384_hostkey->key_data = (unsigned char *) key_data;
+    sftp_mldsa87_p384_hostkey->key_datalen = 32;
+
+    /* ECDSA key.  Note that to obtain the public key bytes, we'll need
+     * to use the provided 'd' private key to compute them.
+     */
+
+    ec_key = EC_KEY_new_by_curve_name(NID_secp384r1);
+    if (ec_key == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error allocating EC key: %s", sftp_crypto_get_errors());
+      return -1;
+    }
+
+    ec_group = EC_KEY_get0_group(ec_key);
+
+    buf = ((unsigned char *) key_data) + 32;
+    buflen = key_datalen - 32;
+
+    tmp_ptr = buf;
+    tmp_len = buflen;
+
+    ec_priv = (BIGNUM *) sftp_msg_read_mpint(p, &buf, &buflen);
+    if (ec_priv == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error reading EC private key: %s", sftp_crypto_get_errors());
+      EC_KEY_free(ec_key);
+      return -1;
+    }
+
+    if (EC_KEY_set_private_key(ec_key, ec_priv) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error associating EC private key: %s", sftp_crypto_get_errors());
+      BN_clear_free(ec_priv);
+      EC_KEY_free(ec_key);
+      return -1;
+    }
+
+    ec_point = EC_POINT_new(ec_group);
+    if (ec_point == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error deriving EC public point: %s", sftp_crypto_get_errors());
+      BN_clear_free(ec_priv);
+      EC_KEY_free(ec_key);
+      return -1;
+    }
+
+    if (EC_POINT_mul(ec_group, ec_point, ec_priv, NULL, NULL, NULL) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error deriving EC public key: %s", sftp_crypto_get_errors());
+      BN_clear_free(ec_priv);
+      EC_POINT_free(ec_point);
+      EC_KEY_free(ec_key);
+      return -1;
+    }
+
+    if (EC_KEY_set_public_key(ec_key, ec_point) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error associating EC public key: %s", sftp_crypto_get_errors());
+      BN_clear_free(ec_priv);
+      EC_POINT_free(ec_point);
+      EC_KEY_free(ec_key);
+      return -1;
+    }
+
+    if (EC_KEY_check_key(ec_key) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error checking EC public key: %s", sftp_crypto_get_errors());
+      BN_clear_free(ec_priv);
+      EC_POINT_free(ec_point);
+      EC_KEY_free(ec_key);
+      return -1;
+    }
+
+    pkey2 = EVP_PKEY_new();
+    if (pkey2 == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error allocating EVP_PKEY for EC key: %s", sftp_crypto_get_errors());
+      BN_clear_free(ec_priv);
+      EC_POINT_free(ec_point);
+      EC_KEY_free(ec_key);
+      return -1;
+    }
+
+    if (EVP_PKEY_assign_EC_KEY(pkey2, ec_key) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error associating EC key to EVP_PKEY: %s", sftp_crypto_get_errors());
+      BN_clear_free(ec_priv);
+      EC_POINT_free(ec_point);
+      EC_KEY_free(ec_key);
+      EVP_PKEY_free(pkey2);
+      return -1;
+    }
+
+    BN_clear_free(ec_priv);
+    EC_POINT_free(ec_point);
+
+    /* Here's the fun part.  We constructed an EVP_PKEY using the "legacy"
+     * approach of assigning/wrapping the EC_KEY directly.  But newer
+     * OpenSSL versions need to know about providers associated with the
+     * key.  To do that, we "upgrade" our EVP_PKEY by duplicating it.  Clear
+     * as mud; thanks OpenSSL.
+     */
+    ec_pkey = EVP_PKEY_dup(pkey2);
+    if (ec_pkey == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error duplicating EVP_PKEY: %s", sftp_crypto_get_errors());
+      EVP_PKEY_free(pkey2);
+      return -1;
+    }
+
+    EVP_PKEY_free(pkey2);
+    sftp_mldsa87_p384_hostkey->pkey2 = ec_pkey;
+    sftp_mldsa87_p384_hostkey->key2_data = tmp_ptr;
+    sftp_mldsa87_p384_hostkey->key2_datalen = tmp_len;
+
+  } else {
+    char *pkey_type;
+    EVP_PKEY *pkey = NULL, *pkey2 = NULL, *ec_pkey = NULL;
+    unsigned char *pkey_data, *public_key;
+    uint32_t pkey_datalen, public_keylen, res;
+    EC_KEY *ec;
+    const EC_GROUP *curve;
+    EC_POINT *point;
+
+    pkey_data = (unsigned char *) key_data;
+    pkey_datalen = key_datalen;
+
+    res = sftp_msg_read_string2(p, &pkey_data, &pkey_datalen, &pkey_type);
+    if (res == 0) {
+      return -1;
+    }
+
+    if (strcmp(pkey_type, "ssh-mldsa87-p384") != 0) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "expected MLDSA87-P384 key type from SSH agent key data, got '%s'",
+        pkey_type);
+      errno = EINVAL;
+      return -1;
+    }
+
+    res = sftp_msg_read_int2(p, &pkey_data, &pkey_datalen, &public_keylen);
+    if (res == 0) {
+      return -1;
+    }
+
+    public_key = palloc(p, public_keylen);
+    res = sftp_msg_read_data2(p, &pkey_data, &pkey_datalen, public_keylen,
+      &public_key);
+    if (res == 0) {
+      return -1;
+    }
+
+    pkey = EVP_PKEY_new_raw_public_key(EVP_PKEY_ML_DSA_87, NULL,
+      public_key, MLDSA87_PUBLIC_KEY_SIZE);
+    if (pkey == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error initializing MLDSA87 public key: %s", sftp_crypto_get_errors());
+      return -1;
+    }
+
+    sftp_mldsa87_p384_hostkey->pkey = pkey;
+
+    /* Now for the ECDSA P384 public key */
+    ec = EC_KEY_new_by_curve_name(NID_secp384r1);
+    if (ec == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error initializing P384 public key: %s", sftp_crypto_get_errors());
+      return -1;
+    }
+
+    curve = EC_KEY_get0_group(ec);
+    if (curve == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error obtaining curve from P384 public key: %s",
+        sftp_crypto_get_errors());
+      EC_KEY_free(ec);
+      return -1;
+    }
+
+    point = EC_POINT_new(curve);
+    if (point == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error allocating EC_POINT from P384 public key curve: %s",
+        sftp_crypto_get_errors());
+      EC_KEY_free(ec);
+      return -1;
+    }
+
+    /* Advance past the MLDSA87 public key to get to the P384 public key. */
+    public_key += MLDSA87_PUBLIC_KEY_SIZE;
+    public_keylen -= MLDSA87_PUBLIC_KEY_SIZE;
+
+    if (sftp_msg_read_ecpoint(p, &public_key, &public_keylen, curve,
+        point) == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error reading P384 public key: invalid/unsupported key format");
+      EC_KEY_free(ec);
+      return -1;
+    }
+
+    if (sftp_keys_validate_ecdsa_params(curve, point) < 0) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error validating EC public key: %s", strerror(errno));
+      EC_POINT_free(point);
+      EC_KEY_free(ec);
+      return -1;
+    }
+
+    if (EC_KEY_set_public_key(ec, point) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error setting public key on EC_KEY: %s", sftp_crypto_get_errors());
+      EC_POINT_free(point);
+      EC_KEY_free(ec);
+      return -1;
+    }
+
+    pkey2 = EVP_PKEY_new();
+    if (pkey2 == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error setting public key on EC_KEY: %s", sftp_crypto_get_errors());
+      EC_KEY_free(ec);
+      return -1;
+    }
+
+    if (EVP_PKEY_assign_EC_KEY(pkey2, ec) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error associating EC key to EVP_PKEY: %s", sftp_crypto_get_errors());
+      EC_KEY_free(ec);
+      EVP_PKEY_free(pkey2);
+      return -1;
+    }
+
+    /* Here's the fun part.  We constructed an EVP_PKEY using the "legacy"
+     * approach of assigning/wrapping the EC_KEY directly.  But newer
+     * OpenSSL versions need to know about providers associated with the
+     * key.  To do that, we "upgrade" our EVP_PKEY by duplicating it.  Clear
+     * as mud; thanks OpenSSL.
+     */
+    ec_pkey = EVP_PKEY_dup(pkey2);
+    if (ec_pkey == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error duplicating EVP_PKEY: %s", sftp_crypto_get_errors());
+      EVP_PKEY_free(pkey2);
+      return -1;
+    }
+
+    EVP_PKEY_free(pkey2);
+    sftp_mldsa87_p384_hostkey->pkey2 = ec_pkey;
+  }
+
+  sftp_mldsa87_p384_hostkey->file_path = file_path;
+  sftp_mldsa87_p384_hostkey->agent_path = agent_path;
+
+  if (file_path != NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "using '%s' as MLDSA87-P384 hostkey", file_path);
+
+  } else if (agent_path != NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "using MLDSA87-P384 hostkey from SSH agent at '%s'", agent_path);
   }
 
   return 0;
@@ -5040,6 +5506,14 @@ static int load_openssh_hostkey(pool *p, const char *path, int fd) {
       res = handle_mldsa44_ed25519_hostkey(p, key, keylen, path, NULL);
       break;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case SFTP_KEY_MLDSA87_P384:
+      res = handle_mldsa87_p384_hostkey(p, key, keylen, path, NULL);
+      break;
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
     default:
       res = handle_hostkey(p, pkey, NULL, 0, path, NULL);
@@ -5516,6 +5990,73 @@ static int get_mldsa44_ed25519_hostkey_data(pool *p, unsigned char **buf,
 }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+static int get_mldsa87_p384_hostkey_data(pool *p, unsigned char **buf,
+    unsigned char **ptr, uint32_t *buflen) {
+  unsigned char *mldsa87_public_key = NULL, *p384_public_key = NULL, *tmp_ptr;
+  size_t mldsa87_public_keylen = 0;
+  uint32_t p384_public_keysz, p384_public_keylen = 0, tmp_len = 0;
+  EC_KEY *ec;
+
+  /* XXX Is this buffer large enough?  Too large? */
+  *ptr = *buf = palloc(p, *buflen);
+
+  mldsa87_public_keylen = MLDSA87_PUBLIC_KEY_SIZE;
+  mldsa87_public_key = palloc(p, mldsa87_public_keylen);
+
+  if (EVP_PKEY_get_raw_public_key(sftp_mldsa87_p384_hostkey->pkey,
+      mldsa87_public_key, &mldsa87_public_keylen) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error obtaining MLDSA87 public key: %s", sftp_crypto_get_errors());
+    return -1;
+  }
+
+  /* We need to ensure that the ECDSA public key is using the uncompressed
+   * encoding.
+   *
+   * There was a bug in OpenSSL 3.0.0-3.0.8, where the default provider
+   * was using _compressed_ EC points.  However, since MLDSA87 support
+   * appeared later, in OpenSSL 3.5, where this EC point provider issued
+   * was fixed, it means that the default is uncompressed, which is what
+   * we want.  So no need to explicitly set an "uncompressed"
+   * OSSL_PKEY_PARAM_EC_POINT_CONVERSION_FORMAT, right?
+   */
+
+  /* TODO: Refactor this to use the existing get_ecdsa_hostkey_data()
+   * function.
+   */
+  ec = EVP_PKEY_get1_EC_KEY(sftp_mldsa87_p384_hostkey->pkey2);
+  if (ec == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error using P384 public key: %s", sftp_crypto_get_errors());
+    return -1;
+  }
+
+  /* XXX Is this buffer large enough?  Too large? */
+  p384_public_keysz = p384_public_keylen = 256;
+  tmp_ptr = p384_public_key = palloc(p, p384_public_keysz);
+
+  sftp_msg_write_ecpoint(&p384_public_key, &p384_public_keylen,
+    EC_KEY_get0_group(ec), EC_KEY_get0_public_key(ec));
+
+  EC_KEY_free(ec);
+  tmp_len = p384_public_keysz - p384_public_keylen;
+
+  p384_public_keylen = tmp_len;
+  p384_public_key = tmp_ptr;
+
+  sftp_msg_write_string(buf, buflen, "ssh-mldsa87-p384");
+  sftp_msg_write_int(buf, buflen, mldsa87_public_keylen + p384_public_keylen);
+  sftp_msg_write_data(buf, buflen, mldsa87_public_key,
+    mldsa87_public_keylen, FALSE);
+  sftp_msg_write_data(buf, buflen, p384_public_key, p384_public_keylen, FALSE);
+
+  return 0;
+}
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
 const unsigned char *sftp_keys_get_hostkey_data(pool *p,
     enum sftp_key_type_e key_type, uint32_t *datalen) {
   unsigned char *buf = NULL, *ptr = NULL;
@@ -5688,6 +6229,19 @@ const unsigned char *sftp_keys_get_hostkey_data(pool *p,
       break;
     }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case SFTP_KEY_MLDSA87_P384: {
+      res = get_mldsa87_p384_hostkey_data(p, &buf, &ptr, &buflen);
+      if (res < 0) {
+        return NULL;
+      }
+
+      break;
+    }
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
     default:
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
@@ -5964,6 +6518,26 @@ int sftp_keys_have_mldsa44_ed25519_hostkey(int *have_cert) {
   return -1;
 }
 
+int sftp_keys_have_mldsa87_p384_hostkey(int *have_cert) {
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+  if (sftp_mldsa87_p384_hostkey != NULL) {
+
+    if (have_cert != NULL) {
+      if (sftp_mldsa87_p384_hostkey->cert != NULL) {
+        *have_cert = TRUE;
+      }
+    }
+
+    return 0;
+  }
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
+
+  errno = ENOENT;
+  return -1;
+}
+
 int sftp_keys_have_rsa_hostkey(int *have_cert, int *have_sha256_cert,
     int *have_sha512_cert) {
   if (sftp_rsa_hostkey == NULL) {
@@ -6039,6 +6613,14 @@ unsigned int sftp_keys_have_hostkeys(void) {
     count++;
   }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+  if (sftp_mldsa87_p384_hostkey != NULL) {
+    count++;
+  }
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
   return count;
 }
@@ -6924,6 +7506,275 @@ static const unsigned char *mldsa44_ed25519_sign_data(pool *p,
 }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+static const unsigned char *mldsa87_p384_sign_data(pool *p,
+    const unsigned char *data, size_t datalen, size_t *siglen) {
+  unsigned char hash[EVP_MAX_MD_SIZE], *buf, *ptr,
+    *mldsa_sigbuf, *p384_sigbuf, *p384_sigptr, *ecdsa_sigbuf;
+  uint32_t bufsz, buflen;
+  EVP_MD_CTX *md_ctx;
+  EVP_PKEY_CTX *pkey_ctx = NULL;
+  EVP_SIGNATURE *sig_algo = NULL;
+  OSSL_PARAM params[2];
+  ECDSA_SIG *ecdsa_sig = NULL;
+  const BIGNUM *sig_r = NULL, *sig_s = NULL;
+  unsigned int hash_len = 0;
+  const char *text;
+  size_t textlen;
+  const unsigned char *ecdsa_sigptr = NULL;
+  size_t ecdsa_sigbufsz, mldsa_sigbuflen, mldsa_sigbufsz;
+  uint32_t p384_sigbuflen, p384_sigbufsz, len;
+
+  if (sftp_mldsa87_p384_hostkey->agent_path != NULL) {
+    int res;
+
+    /* The SSH agent expects an SSH encoded MLDSA87-P384 public key, not just
+     * the raw public key bytes.
+     *
+     * Why not use get_mldsa87_p384_hostkey_data()?
+     */
+    buflen = bufsz = 8192;
+    ptr = buf = palloc(p, bufsz);
+
+    res = get_mldsa87_p384_hostkey_data(p, &buf, &ptr, &buflen);
+    if (res < 0) {
+      return NULL;
+    }
+
+    return agent_sign_data(p, sftp_mldsa87_p384_hostkey->agent_path, ptr,
+      (bufsz - buflen), data, datalen, siglen, 0);
+  }
+
+  /* First we have to compute the SHA512 digest of the original data. */
+
+  md_ctx = EVP_MD_CTX_new();
+  if (md_ctx == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error allocating digest context: %s", sftp_crypto_get_errors());
+    return NULL;
+  }
+
+  if (EVP_DigestInit_ex(md_ctx, EVP_sha512(), NULL) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error initializing digest context: %s", sftp_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  if (EVP_DigestUpdate(md_ctx, data, datalen) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error updating digest context: %s", sftp_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  if (EVP_DigestFinal_ex(md_ctx, hash, &hash_len) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error finalizing digest context: %s", sftp_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  EVP_MD_CTX_free(md_ctx);
+
+  /* Next, we construct data to be signed by our MLDSA87/P384 keys:
+   *
+   *   "CompositeAlgorithmSignatures2025"  (32 bytes) +
+   *   "COMPSIG-MLDSA87-ECDSA-P384-SHA512" (33 bytes) +
+   *   (ctx len)                           (1 byte)   +
+   *   ctx                                 (currently zero) +
+   *   SHA512 hash                         (64 bytes)
+   *
+   * 256 bytes should do, for now.
+   */
+
+  bufsz = buflen = 256;
+  ptr = buf = palloc(p, buflen);
+
+  text = "CompositeAlgorithmSignatures2025";
+  textlen = strlen(text);
+  memcpy(buf, text, textlen);
+  buf += textlen;
+  buflen -= textlen;
+
+  text = "COMPSIG-MLDSA87-ECDSA-P384-SHA512";
+  textlen = strlen(text);
+  memcpy(buf, text, textlen);
+  buf += textlen;
+  buflen -= textlen;
+
+  /* No context, for now. */
+  buf[0] = 0;
+  buf += 1;
+  buflen -= 1;
+
+  memcpy(buf, hash, hash_len);
+  buf += hash_len;
+  buflen -= hash_len;
+
+  /* Now do the MLDSA87 signing. */
+
+  pkey_ctx = EVP_PKEY_CTX_new_from_pkey(NULL,
+    sftp_mldsa87_p384_hostkey->pkey, NULL);
+  if (pkey_ctx == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error initializing MLDSA87 key context: %s",
+      sftp_crypto_get_errors());
+    return NULL;
+  }
+
+  sig_algo = EVP_SIGNATURE_fetch(NULL, "ML-DSA-87", NULL);
+  if (sig_algo == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "unable to fetch MLDSA87 signature algorithm: %s",
+      sftp_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    return NULL;
+  }
+
+  /* We also provide the label to the MLDSA87 signing function. */
+  text = "COMPSIG-MLDSA87-ECDSA-P384-SHA512";
+  textlen = strlen(text);
+
+  params[0] = OSSL_PARAM_construct_octet_string(
+    OSSL_SIGNATURE_PARAM_CONTEXT_STRING, (unsigned char *) text, textlen);
+  params[1] = OSSL_PARAM_construct_end();
+
+  if (EVP_PKEY_sign_message_init(pkey_ctx, sig_algo, params) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error initializing MLDSA87 signing context: %s",
+      sftp_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_SIGNATURE_free(sig_algo);
+    return NULL;
+  }
+
+  /* Obtain the required signature length by passing a NULL buffer. */
+  if (EVP_PKEY_sign(pkey_ctx, NULL, &mldsa_sigbufsz,
+      ptr, (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error computing MLDSA87 signature length: %s", sftp_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_SIGNATURE_free(sig_algo);
+    return NULL;
+  }
+
+  mldsa_sigbuflen = mldsa_sigbufsz;
+  mldsa_sigbuf = palloc(p, mldsa_sigbufsz);
+
+  if (EVP_PKEY_sign(pkey_ctx, mldsa_sigbuf, &mldsa_sigbuflen,
+      ptr, (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error obtaining MLDSA87 signature: %s", sftp_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_SIGNATURE_free(sig_algo);
+    return NULL;
+  }
+
+  EVP_PKEY_CTX_free(pkey_ctx);
+  EVP_SIGNATURE_free(sig_algo);
+
+  /* And now the P384 signing. */
+
+  md_ctx = EVP_MD_CTX_new();
+  if (md_ctx == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error allocating P384 signing context: %s", sftp_crypto_get_errors());
+    return NULL;
+  }
+
+  if (EVP_DigestSignInit(md_ctx, NULL, EVP_sha384(), NULL,
+      sftp_mldsa87_p384_hostkey->pkey2) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error initializing P384 signing context: %s", sftp_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  if (EVP_DigestSign(md_ctx, NULL, &ecdsa_sigbufsz, ptr,
+      (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error querying P384 signature length: %s", sftp_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  ecdsa_sigbuf = palloc(p, ecdsa_sigbufsz);
+  if (EVP_DigestSign(md_ctx, ecdsa_sigbuf, &ecdsa_sigbufsz, ptr,
+      (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error obtaining P384 signature: %s", sftp_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return NULL;
+  }
+
+  EVP_MD_CTX_free(md_ctx);
+
+  /* Now we have to parse the provided signature into an ECDSA_SIG, in order
+   * to get the R, S components required.
+   */
+  ecdsa_sigptr = ecdsa_sigbuf;
+  ecdsa_sig = d2i_ECDSA_SIG(NULL, &ecdsa_sigptr, ecdsa_sigbufsz);
+  if (ecdsa_sig == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error parsing ECDSA signature: %s", sftp_crypto_get_errors());
+    return NULL;
+  }
+
+  ECDSA_SIG_get0(ecdsa_sig, &sig_r, &sig_s);
+
+  if (sig_r == NULL ||
+      sig_s == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error obtaining ECDSA signature components: %s",
+      sftp_crypto_get_errors());
+    ECDSA_SIG_free(ecdsa_sig);
+    return NULL;
+  }
+
+  /* XXX Is this buffer large enough?  Too large? */
+  p384_sigbufsz = p384_sigbuflen = 512;
+  p384_sigptr = p384_sigbuf = palloc(p, p384_sigbufsz);
+
+  if (sftp_msg_write_mpint(&p384_sigbuf, &p384_sigbuflen, sig_r) == 0) {
+    pr_trace_msg(trace_channel, 19, "error writing P384 signature R: %s",
+      strerror(errno));
+  }
+
+  if (sftp_msg_write_mpint(&p384_sigbuf, &p384_sigbuflen, sig_s) == 0) {
+    pr_trace_msg(trace_channel, 19, "error writing P384 signature S: %s",
+      strerror(errno));
+  }
+
+  ECDSA_SIG_free(ecdsa_sig);
+
+  len = p384_sigbufsz - p384_sigbuflen;
+  p384_sigbuflen = len;
+
+  /* XXX Is this buffer large enough?  Too large? */
+  buflen = bufsz = SFTP_MAX_SIG_SZ;
+  ptr = buf = palloc(p, bufsz);
+
+  /* Now build up the signature, SSH2-style */
+  sftp_msg_write_string(&buf, &buflen, "ssh-mldsa87-p384");
+  sftp_msg_write_int(&buf, &buflen, mldsa_sigbuflen + p384_sigbuflen);
+  sftp_msg_write_data(&buf, &buflen, mldsa_sigbuf, mldsa_sigbuflen, FALSE);
+  sftp_msg_write_data(&buf, &buflen, p384_sigptr, p384_sigbuflen, FALSE);
+
+  pr_memscrub(mldsa_sigbuf, mldsa_sigbufsz);
+  pr_memscrub(p384_sigptr, p384_sigbufsz);
+
+  /* At this point, buflen is the amount remaining in the allocated buffer.
+   * So the total length of the signed data is the buffer size, minus those
+   * remaining unused bytes.
+   */
+  *siglen = (bufsz - buflen);
+  return ptr;
+}
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
+
 const unsigned char *sftp_keys_sign_data(pool *p,
     enum sftp_key_type_e key_type, const unsigned char *data,
     size_t datalen, size_t *siglen) {
@@ -6994,6 +7845,14 @@ const unsigned char *sftp_keys_sign_data(pool *p,
       res = mldsa44_ed25519_sign_data(p, data, datalen, siglen, TRUE);
       break;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case SFTP_KEY_MLDSA87_P384:
+      res = mldsa87_p384_sign_data(p, data, datalen, siglen);
+      break;
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
     default:
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
@@ -8271,6 +9130,397 @@ static int mldsa44_ed25519_verify_signed_data(pool *p,
 }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+static int mldsa87_p384_verify_signed_data(pool *p,
+    unsigned char *pubkey_data, uint32_t pubkey_datalen,
+    unsigned char *signature, uint32_t signature_len,
+    unsigned char *sig_data, size_t sig_datalen) {
+  char *pkey_type;
+  uint32_t len, public_keylen, sig_len;
+  unsigned char hash[EVP_MAX_MD_SIZE], *buf, *ptr, *public_key, *sig;
+  unsigned int bufsz, buflen, hash_len = 0;
+  EVP_PKEY_CTX *pkey_ctx = NULL;
+  EVP_SIGNATURE *sig_algo = NULL;
+  EVP_PKEY *pkey = NULL;
+  OSSL_PARAM params[2];
+  EVP_MD_CTX *md_ctx;
+  EC_KEY *ec;
+  const EC_GROUP *curve;
+  EC_POINT *point;
+  ECDSA_SIG *ecdsa_sig;
+  const BIGNUM *sig_r = NULL, *sig_s = NULL;
+  const char *text = NULL;
+  size_t textlen = 0;
+  unsigned char *ecdsa_sigptr = NULL, *ecdsa_sigbuf = NULL;
+  int ecdsa_sigbufsz;
+
+  len = sftp_msg_read_string2(p, &pubkey_data, &pubkey_datalen, &pkey_type);
+  if (len == 0) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  if (strcmp(pkey_type, "ssh-mldsa87-p384") != 0) {
+    pr_trace_msg(trace_channel, 17, "public key type '%s' does not match "
+      "expected key type 'ssh-mldsa87-p384'", pkey_type);
+    errno = EINVAL;
+    return -1;
+  }
+
+  len = sftp_msg_read_int2(p, &pubkey_data, &pubkey_datalen, &public_keylen);
+  if (len == 0) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  len = sftp_msg_read_data2(p, &pubkey_data, &pubkey_datalen, public_keylen,
+    &public_key);
+  if (len == 0) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  len = sftp_msg_read_int2(p, &signature, &signature_len, &sig_len);
+  if (len == 0) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  len = sftp_msg_read_data2(p, &signature, &signature_len, sig_len, &sig);
+  if (len == 0) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  if (sig == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error verifying MLDSA87-P384 signature: missing signature data");
+    errno = EINVAL;
+    return -1;
+  }
+
+  /* First we have to compute the SHA512 digest of the original data. */
+
+  md_ctx = EVP_MD_CTX_new();
+  if (md_ctx == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error allocating digest context: %s", sftp_crypto_get_errors());
+    return -1;
+  }
+
+  if (EVP_DigestInit_ex(md_ctx, EVP_sha512(), NULL) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error initializing digest context: %s", sftp_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return -1;
+  }
+
+  if (EVP_DigestUpdate(md_ctx, sig_data, sig_datalen) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error updating digest context: %s", sftp_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return -1;
+  }
+
+  if (EVP_DigestFinal_ex(md_ctx, hash, &hash_len) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error finalizing digest context: %s", sftp_crypto_get_errors());
+    EVP_MD_CTX_free(md_ctx);
+    return -1;
+  }
+
+  EVP_MD_CTX_free(md_ctx);
+
+  /* Next, we construct data to be signed by our MLDSA87/P384 keys:
+   *
+   *   "CompositeAlgorithmSignatures2025"  (32 bytes) +
+   *   "COMPSIG-MLDSA87-ECDSA-P384-SHA512" (33 bytes) +
+   *   (ctx len)                           (1 byte)   +
+   *   ctx                                 (currently zero) +
+   *   SHA512 hash                         (64 bytes)
+   *
+   * 256 bytes should do, for now.
+   */
+
+  bufsz = buflen = 256;
+  ptr = buf = palloc(p, buflen);
+
+  text = "CompositeAlgorithmSignatures2025";
+  textlen = strlen(text);
+  memcpy(buf, text, textlen);
+  buf += textlen;
+  buflen -= textlen;
+
+  text = "COMPSIG-MLDSA87-ECDSA-P384-SHA512";
+  textlen = strlen(text);
+  memcpy(buf, text, textlen);
+  buf += textlen;
+  buflen -= textlen;
+
+  /* No context, for now. */
+  buf[0] = 0;
+  buf += 1;
+  buflen -= 1;
+
+  memcpy(buf, hash, hash_len);
+  buf += hash_len;
+  buflen -= hash_len;
+
+  /* First we deal with the MLDSA87 signature. */
+
+  pkey = EVP_PKEY_new_raw_public_key(EVP_PKEY_ML_DSA_87, NULL, public_key,
+    MLDSA87_PUBLIC_KEY_SIZE);
+  if (pkey == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error initializing MLDSA87 public key: %s", sftp_crypto_get_errors());
+    return -1;
+  }
+
+  pkey_ctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
+  if (pkey_ctx == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error obtaining MLDSA87 key context: %s", sftp_crypto_get_errors());
+    EVP_PKEY_free(pkey);
+    return -1;
+  }
+
+  sig_algo = EVP_SIGNATURE_fetch(NULL, "ML-DSA-87", NULL);
+  if (sig_algo == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error obtaining MLDSA87 signature algorithm: %s",
+      sftp_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_PKEY_free(pkey);
+    return -1;
+  }
+
+  /* We also provide the label to the MLDSA87 verification function. */
+  text = "COMPSIG-MLDSA87-ECDSA-P384-SHA512";
+  textlen = strlen(text);
+
+  params[0] = OSSL_PARAM_construct_octet_string(
+    OSSL_SIGNATURE_PARAM_CONTEXT_STRING, (unsigned char *) text, textlen);
+  params[1] = OSSL_PARAM_construct_end();
+
+  if (EVP_PKEY_verify_message_init(pkey_ctx, sig_algo, params) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error initializing MLDSA87 verification: %s", sftp_crypto_get_errors());
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_SIGNATURE_free(sig_algo);
+    EVP_PKEY_free(pkey);
+    return -1;
+  }
+
+  if (EVP_PKEY_verify(pkey_ctx, sig, MLDSA87_SIG_SIZE, ptr,
+      (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "invalid MLDSA87 signature (mismatched data)");
+    EVP_PKEY_CTX_free(pkey_ctx);
+    EVP_SIGNATURE_free(sig_algo);
+    EVP_PKEY_free(pkey);
+    errno = EINVAL;
+    return -1;
+  }
+
+  EVP_PKEY_CTX_free(pkey_ctx);
+  EVP_SIGNATURE_free(sig_algo);
+  EVP_PKEY_free(pkey);
+
+  /* And then we deal with the ECDSA P384 signature. */
+
+  ec = EC_KEY_new_by_curve_name(NID_secp384r1);
+  if (ec == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error initializing P384 public key: %s", sftp_crypto_get_errors());
+    return -1;
+  }
+
+  curve = EC_KEY_get0_group(ec);
+  if (curve == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error obtaining curve from P384 public key: %s",
+      sftp_crypto_get_errors());
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  point = EC_POINT_new(curve);
+  if (point == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error allocating EC_POINT from P384 public key curve: %s",
+      sftp_crypto_get_errors());
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  /* Advance past the MLDSA87 public key to get to the P384 public key. */
+  public_key += MLDSA87_PUBLIC_KEY_SIZE;
+  public_keylen -= MLDSA87_PUBLIC_KEY_SIZE;
+
+  len = sftp_msg_read_ecpoint2(p, &public_key, &public_keylen, curve, &point);
+  if (len == 0) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error reading P384 public key: invalid/unsupported key format");
+    EC_POINT_free(point);
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  if (point == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error reading EC_POINT from public key data: %s", strerror(errno));
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  if (sftp_keys_validate_ecdsa_params(curve, point) < 0) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error validating EC public key: %s", strerror(errno));
+    EC_POINT_free(point);
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  if (EC_KEY_set_public_key(ec, point) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error setting public key on EC_KEY: %s", sftp_crypto_get_errors());
+    EC_POINT_free(point);
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  ecdsa_sig = ECDSA_SIG_new();
+  if (ecdsa_sig == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error allocating new ECDSA_SIG: %s", sftp_crypto_get_errors());
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  ECDSA_SIG_get0(ecdsa_sig, &sig_r, &sig_s);
+
+  /* Advance past the MLDSA87 signature to get to the P384 signature. */
+  sig += MLDSA87_SIG_SIZE;
+  sig_len -= MLDSA87_SIG_SIZE;
+
+  len = sftp_msg_read_mpint2(p, &sig, &sig_len, &sig_r);
+  if (len == 0) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error reading 'r' P384 signature component: invalid/unsupported format");
+    ECDSA_SIG_free(ecdsa_sig);
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  if (sig_r == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error reading 'r' P384 signature component: %s",
+       sftp_crypto_get_errors());
+    ECDSA_SIG_free(ecdsa_sig);
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  len = sftp_msg_read_mpint2(p, &sig, &sig_len, &sig_s);
+  if (len == 0) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error reading 's' P384 signature component: invalid/unsupported format");
+    ECDSA_SIG_free(ecdsa_sig);
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  if (sig_s == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error reading 's' P384 signature component: %s",
+       sftp_crypto_get_errors());
+    ECDSA_SIG_free(ecdsa_sig);
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  ECDSA_SIG_set0(ecdsa_sig, (BIGNUM *) sig_r, (BIGNUM *) sig_s);
+
+  md_ctx = EVP_MD_CTX_new();
+  if (md_ctx == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error allocating P384 verification context: %s",
+      sftp_crypto_get_errors());
+    ECDSA_SIG_free(ecdsa_sig);
+    EC_KEY_free(ec);
+    return -1;
+  }
+
+  pkey = EVP_PKEY_new();
+  if (pkey == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error allocating P384 verification key: %s", sftp_crypto_get_errors());
+    ECDSA_SIG_free(ecdsa_sig);
+    EC_KEY_free(ec);
+    EVP_MD_CTX_free(md_ctx);
+    return -1;
+  }
+
+  if (EVP_PKEY_set1_EC_KEY(pkey, ec) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error setting EC public key on P384 verification key: %s",
+      sftp_crypto_get_errors());
+    ECDSA_SIG_free(ecdsa_sig);
+    EC_KEY_free(ec);
+    EVP_MD_CTX_free(md_ctx);
+    EVP_PKEY_free(pkey);
+    return -1;
+  }
+
+  if (EVP_DigestVerifyInit(md_ctx, NULL, EVP_sha384(), NULL, pkey) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error initializing ECDSA verification context: %s",
+      sftp_crypto_get_errors());
+    EVP_PKEY_free(pkey);
+    EVP_MD_CTX_free(md_ctx);
+    return -1;
+  }
+
+  ecdsa_sigbufsz = i2d_ECDSA_SIG(ecdsa_sig, NULL);
+  if (ecdsa_sigbufsz <= 0) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error calculating ECDSA signature length: %s",
+      sftp_crypto_get_errors());
+    EVP_PKEY_free(pkey);
+    EVP_MD_CTX_free(md_ctx);
+    return -1;
+  }
+
+  ecdsa_sigptr = ecdsa_sigbuf = palloc(p, ecdsa_sigbufsz);
+  if (i2d_ECDSA_SIG(ecdsa_sig, &ecdsa_sigbuf) != ecdsa_sigbufsz) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error serializign ECDSA signature data: %s",
+      sftp_crypto_get_errors());
+    EVP_PKEY_free(pkey);
+    EVP_MD_CTX_free(md_ctx);
+    return -1;
+  }
+
+  ECDSA_SIG_free(ecdsa_sig);
+
+  if (EVP_DigestVerify(md_ctx, ecdsa_sigptr, ecdsa_sigbufsz,
+      ptr, (bufsz - buflen)) != 1) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "invalid P384 signature (mismatched data)");
+    EVP_MD_CTX_free(md_ctx);
+    EVP_PKEY_free(pkey);
+    return -1;
+  }
+
+  EVP_MD_CTX_free(md_ctx);
+  EVP_PKEY_free(pkey);
+
+  return 0;
+}
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
 int sftp_keys_verify_signed_data(pool *p, const char *pubkey_algo,
     unsigned char *pubkey_data, uint32_t pubkey_datalen,
     unsigned char *signature, uint32_t signature_len,
@@ -8435,6 +9685,14 @@ int sftp_keys_verify_signed_data(pool *p, const char *pubkey_algo,
     res = mldsa44_ed25519_verify_signed_data(p, pubkey_data, pubkey_datalen,
       signature, signature_len, sig_data, sig_datalen);
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+  } else if (strcmp(sig_type, "ssh-mldsa87-p384") == 0) {
+    res = mldsa87_p384_verify_signed_data(p, pubkey_data, pubkey_datalen,
+      signature, signature_len, sig_data, sig_datalen);
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
   } else {
     (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
@@ -8637,6 +9895,17 @@ int sftp_keys_send_hostkeys(pool *p) {
     }
   }
 
+  res = sftp_keys_have_mldsa87_p384_hostkey(NULL);
+  if (res == 0) {
+    hostkey_data = sftp_keys_get_hostkey_data(tmp_pool,
+      SFTP_KEY_MLDSA87_P384, &hostkey_datalen);
+    if (hostkey_data != NULL) {
+      pr_trace_msg(trace_channel, 17,
+        "adding MLDSA87-P384 hostkey to hostkeys message");
+      sftp_msg_write_data(&buf, &buflen, hostkey_data, hostkey_datalen, TRUE);
+    }
+  }
+
   res = sftp_keys_have_ecdsa_hostkey(tmp_pool, &nids, NULL);
 #if defined(PR_USE_OPENSSL_ECC)
   if (res > 0) {
@@ -8773,6 +10042,13 @@ static int have_hostkey(pool *p, enum sftp_key_type_e hostkey_type,
     case SFTP_KEY_MLDSA44_ED25519:
     case SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM:
       if (sftp_keys_have_mldsa44_ed25519_hostkey(NULL) == 0) {
+        local_hostkey_data = sftp_keys_get_hostkey_data(p, hostkey_type,
+          &local_hostkey_datalen);
+      }
+      break;
+
+    case SFTP_KEY_MLDSA87_P384:
+      if (sftp_keys_have_mldsa87_p384_hostkey(NULL) == 0) {
         local_hostkey_data = sftp_keys_get_hostkey_data(p, hostkey_type,
           &local_hostkey_datalen);
       }

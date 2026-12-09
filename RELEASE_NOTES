@@ -11,6 +11,8 @@ ChangeLog files.
 
   + Implemented support for SSH host certificates in mod_sftp (Issue #2507)
 
+  + Implement support for the "ssh-mldsa87-p384" SSH host key algorithm.
+
   + DirFakeUser/DirFakeGroup directives with optional names in .ftpaccess
     files have those names silently overridden, to prevent information
     disclosure.  For similar concerns, the GroupOwner and StoreUniquePrefix

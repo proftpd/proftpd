@@ -64,7 +64,10 @@
  * needs to be large enough to contain the KEXINIT messages from both client
  * and server; see Issue#1694.
  */
-#define SFTP_KEX_H_BUFLEN	8192
+#define SFTP_KEX_H_BUFLEN	16384
+
+/* Note: Should this size be made bigger, in light of larger hostkeys? */
+#define SFTP_KEX_MAX_REPLY_SZ	16384
 
 extern pr_response_t *resp_list, *resp_err_list;
 extern module sftp_module;
@@ -2098,6 +2101,14 @@ static int setup_hostkey_algo(struct sftp_kex *kex, const char *algo) {
     kex->use_hostkey_type = kex_used_hostkey_type = SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM;
     res = 0;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+  } else if (strcmp(algo, "ssh-mldsa87-p384") == 0) {
+    kex->use_hostkey_type = kex_used_hostkey_type = SFTP_KEY_MLDSA87_P384;
+    res = 0;
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
   }
 
   /* XXX Need to handle "x509v3-ssh-dss", "x509v3-ssh-rsa", "x509v3-sign"
@@ -2955,7 +2966,7 @@ static int write_dh_reply(struct ssh2_packet *pkt, struct sftp_kex *kex) {
   }
 
   /* XXX Is this large enough?  Too large? */
-  buflen = bufsz = 8192;
+  buflen = bufsz = SFTP_KEX_MAX_REPLY_SZ;
   ptr = buf = palloc(pkt->pool, bufsz);
 
   sftp_msg_write_byte(&buf, &buflen, SFTP_SSH2_MSG_KEX_DH_REPLY);
@@ -3031,6 +3042,13 @@ static int write_ext_info_server_sig_algs(struct ssh2_packet *pkt,
     sig_algs = pstrcat(pkt->pool, sig_algs, *sig_algs ? "," : "",
       "ssh-mldsa44-ed25519", NULL);
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    sig_algs = pstrcat(pkt->pool, sig_algs, *sig_algs ? "," : "",
+      "ssh-mldsa87-p384", NULL);
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
 #if defined(HAVE_X448_OPENSSL)
     sig_algs = pstrcat(pkt->pool, sig_algs, *sig_algs ? "," : "", "ssh-ed448",
@@ -3641,7 +3659,7 @@ static int write_dh_gex_reply(struct ssh2_packet *pkt, struct sftp_kex *kex,
   }
 
   /* XXX Is this large enough?  Too large? */
-  buflen = bufsz = 8192;
+  buflen = bufsz = SFTP_KEX_MAX_REPLY_SZ;
   ptr = buf = palloc(pkt->pool, bufsz);
 
   sftp_msg_write_byte(&buf, &buflen, SFTP_SSH2_MSG_KEX_DH_GEX_REPLY);
@@ -3976,7 +3994,7 @@ static int write_kexrsa_done(struct ssh2_packet *pkt, struct sftp_kex *kex) {
   }
 
   /* XXX Is this buffer large enough?  Too large? */
-  bufsz = buflen = 4096;
+  buflen = bufsz = SFTP_KEX_MAX_REPLY_SZ;
   ptr = buf = palloc(pkt->pool, bufsz);
 
   sftp_msg_write_byte(&buf, &buflen, SFTP_SSH2_MSG_KEXRSA_DONE);
@@ -4346,7 +4364,7 @@ static int write_curve25519_reply(struct ssh2_packet *pkt,
   }
 
   /* XXX Is this large enough?  Too large? */
-  buflen = bufsz = 8192;
+  buflen = bufsz = SFTP_KEX_MAX_REPLY_SZ;
   ptr = buf = palloc(pkt->pool, bufsz);
 
   sftp_msg_write_byte(&buf, &buflen, SFTP_SSH2_MSG_KEX_ECDH_REPLY);
@@ -4782,7 +4800,7 @@ static int write_curve448_reply(struct ssh2_packet *pkt, struct sftp_kex *kex) {
   }
 
   /* XXX Is this large enough?  Too large? */
-  buflen = bufsz = 8192;
+  buflen = bufsz = SFTP_KEX_MAX_REPLY_SZ;
   ptr = buf = palloc(pkt->pool, bufsz);
 
   sftp_msg_write_byte(&buf, &buflen, SFTP_SSH2_MSG_KEX_ECDH_REPLY);
@@ -5372,7 +5390,7 @@ static int write_mlkem768_reply(struct ssh2_packet *pkt, struct sftp_kex *kex) {
   }
 
   /* XXX Is this large enough?  Too large? */
-  buflen = bufsz = 8192;
+  buflen = bufsz = SFTP_KEX_MAX_REPLY_SZ;
   ptr = buf = palloc(pkt->pool, bufsz);
 
   sftp_msg_write_byte(&buf, &buflen, SFTP_SSH2_MSG_KEX_ECDH_REPLY);
@@ -5754,7 +5772,7 @@ static int write_sntrup761_reply(struct ssh2_packet *pkt,
   }
 
   /* XXX Is this large enough?  Too large? */
-  buflen = bufsz = 8192;
+  buflen = bufsz = SFTP_KEX_MAX_REPLY_SZ;
   ptr = buf = palloc(pkt->pool, bufsz);
 
   sftp_msg_write_byte(&buf, &buflen, SFTP_SSH2_MSG_KEX_ECDH_REPLY);
@@ -5961,7 +5979,7 @@ static int write_ecdh_reply(struct ssh2_packet *pkt, struct sftp_kex *kex) {
   }
 
   /* XXX Is this large enough?  Too large? */
-  buflen = bufsz = 8192;
+  buflen = bufsz = SFTP_KEX_MAX_REPLY_SZ;
   ptr = buf = palloc(pkt->pool, bufsz);
 
   sftp_msg_write_byte(&buf, &buflen, SFTP_SSH2_MSG_KEX_ECDH_REPLY);
