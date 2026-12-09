@@ -37,6 +37,7 @@ enum sftp_key_type_e {
   SFTP_KEY_ED448,
   SFTP_KEY_MLDSA44_ED25519,
   SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM,
+  SFTP_KEY_MLDSA87_P384,
   SFTP_KEY_RSA_SHA256,
   SFTP_KEY_RSA_SHA512,
 
@@ -133,6 +134,7 @@ int sftp_keys_clear_ecdsa_hostkey(void);
 int sftp_keys_clear_ed25519_hostkey(void);
 int sftp_keys_clear_ed448_hostkey(void);
 int sftp_keys_clear_mldsa44_ed25519_hostkey(void);
+int sftp_keys_clear_mldsa87_p384_hostkey(void);
 int sftp_keys_clear_rsa_hostkey(void);
 
 int sftp_keys_have_dsa_hostkey(int *);
@@ -140,5 +142,6 @@ int sftp_keys_have_ecdsa_hostkey(pool *, int **, int *);
 int sftp_keys_have_ed25519_hostkey(int *);
 int sftp_keys_have_ed448_hostkey(int *);
 int sftp_keys_have_mldsa44_ed25519_hostkey(int *);
+int sftp_keys_have_mldsa87_p384_hostkey(int *);
 int sftp_keys_have_rsa_hostkey(int *, int *, int *);
 #endif /* MOD_SFTP_KEYS_H */

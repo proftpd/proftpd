@@ -3216,7 +3216,8 @@ static int sftp_sess_init(void) {
       sftp_keys_have_ecdsa_hostkey(sftp_pool, NULL, NULL) < 0 &&
       sftp_keys_have_ed25519_hostkey(NULL) < 0 &&
       sftp_keys_have_ed448_hostkey(NULL) < 0 &&
-      sftp_keys_have_mldsa44_ed25519_hostkey(NULL) < 0) {
+      sftp_keys_have_mldsa44_ed25519_hostkey(NULL) < 0 &&
+      sftp_keys_have_mldsa87_p384_hostkey(NULL) < 0) {
     (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
       "no available host keys, unable to handle session");
     errno = EACCES;
