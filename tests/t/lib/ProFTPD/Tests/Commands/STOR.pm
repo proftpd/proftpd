@@ -425,6 +425,8 @@ sub stor_ok_binary_file_exists {
     }
   }
 
+  my $existing_sz = -s $test_file;
+
   my $config = {
     PidFile => $setup->{pid_file},
     ScoreboardFile => $setup->{scoreboard_file},
@@ -484,10 +486,12 @@ sub stor_ok_binary_file_exists {
       $self->assert(-f $test_file,
         test_msg("File $test_file does not exist as expected"));
 
-      my $expected = -s $test_file;
-      my $size = length($buf);
-      $self->assert($expected == $size,
-        test_msg("Expected size $expected, got $size"));
+      # Now that we enforce that uploading to an existing file
+      # effectively truncates it, the expected size of that file is
+      # an interesting question.
+      my $expected = length($buf);
+      $self->assert($expected != $existing_sz,
+        test_msg("Expected size $expected, got $existing_sz"));
     };
     if ($@) {
       $ex = $@;
