@@ -12,7 +12,7 @@
 
 ## Help educate other users about using ProFTPD
 
-- Help answer other users' questions about ProFTPD, FTP, _etc_ on the mailing lists, on [StackOverflow](http://stackoverflow.com/questions/tagged/proftpd), [ServerFault](http://serverfault.com/questions/tagged/proftpd), and other sites.
+- Help answer other users' questions about ProFTPD, FTP, _etc_ on the mailing lists, on [StackOverflow](https://stackoverflow.com/questions/tagged/proftpd), [ServerFault](https://serverfault.com/questions/tagged/proftpd), and other sites.
 - Write blog posts, contribute howtos or writeups on your ProFTPD use cases and configuration, lessons learned, _etc_.
 
 ## Send your suggestions/ideas using one of these methods
