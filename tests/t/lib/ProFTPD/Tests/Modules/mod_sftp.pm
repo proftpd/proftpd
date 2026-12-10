@@ -2280,10 +2280,7 @@ sub list_tests {
     }
   }
 
-#  return @tests;
-  return qw(
-    ssh2_ext_hostkey_openssh_mldsa87_p384_issue2435
-  );
+  return @tests;
 }
 
 sub set_up {
