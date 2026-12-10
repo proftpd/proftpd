@@ -1298,7 +1298,7 @@ int sftp_ssh2_packet_read(int sockfd, struct ssh2_packet *pkt) {
 
     if (pkt->payload_len == 0) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-        "payload length too short (%lu), below mininum payload length (%lu) "
+        "payload length too short (%lu), below minimum payload length (%lu) "
         "(packet len %lu, padding len %u)", (unsigned long) pkt->payload_len,
         (unsigned long) 1, (unsigned long) pkt->packet_len,
         (unsigned int) pkt->padding_len);
