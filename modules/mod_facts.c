@@ -1311,6 +1311,20 @@ MODRET facts_mff(cmd_rec *cmd) {
         return PR_ERROR(cmd);
       }
 
+      /* Make sure the fact is not "modifysomethinghere=..." */
+      if (strncasecmp(facts, "modify=", 7) != 0) {
+        pr_log_debug(DEBUG5, MOD_FACTS_VERSION
+          ": %s: fact '%s' unsupported for modification, denying request",
+          (char *) cmd->argv[0], facts);
+        pr_response_add_err(R_504, _("Cannot modify fact '%s'"), facts);
+
+        *ptr = ';';
+
+        pr_cmd_set_errno(cmd, EPERM);
+        errno = EPERM;
+        return PR_ERROR(cmd);
+      }
+
       timestamp = ptr2 + 1;
 
       if (strlen(timestamp) < 14) {
@@ -1360,6 +1374,20 @@ MODRET facts_mff(cmd_rec *cmd) {
         return PR_ERROR(cmd);
       }
 
+      /* Make sure the fact is not "UNIX.groupname=..." */
+      if (strncasecmp(facts, "UNIX.group=", 11) != 0) {
+        pr_log_debug(DEBUG5, MOD_FACTS_VERSION
+          ": %s: fact '%s' unsupported for modification, denying request",
+          (char *) cmd->argv[0], facts);
+        pr_response_add_err(R_504, _("Cannot modify fact '%s'"), facts);
+
+        *ptr = ';';
+
+        pr_cmd_set_errno(cmd, EPERM);
+        errno = EPERM;
+        return PR_ERROR(cmd);
+      }
+
       group = ptr2 + 1;
 
       if (facts_modify_unix_group(cmd->tmp_pool, decoded_path, group) < 0) {
@@ -1388,6 +1416,20 @@ MODRET facts_mff(cmd_rec *cmd) {
 
         pr_cmd_set_errno(cmd, xerrno);
         errno = xerrno;
+        return PR_ERROR(cmd);
+      }
+
+      /* Make sure the fact is not "UNIX.modeling=..." */
+      if (strncasecmp(facts, "UNIX.mode=", 10) != 0) {
+        pr_log_debug(DEBUG5, MOD_FACTS_VERSION
+          ": %s: fact '%s' unsupported for modification, denying request",
+          (char *) cmd->argv[0], facts);
+        pr_response_add_err(R_504, _("Cannot modify fact '%s'"), facts);
+
+        *ptr = ';';
+
+        pr_cmd_set_errno(cmd, EPERM);
+        errno = EPERM;
         return PR_ERROR(cmd);
       }
 
