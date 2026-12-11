@@ -5168,6 +5168,19 @@ static int handle_mldsa87_p384_hostkey(pool *p,
       return -1;
     }
 
+    /* Make sure the key data is long enough for the fixed-size MLDSA87
+     * public key, plus the ECDSA P384 public key which follows it.
+     */
+    if (public_keylen <= MLDSA87_PUBLIC_KEY_SIZE) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "invalid MLDSA87-P384 public key length (%lu bytes) from SSH agent "
+        "key data, expected at least %lu bytes",
+        (unsigned long) public_keylen,
+        (unsigned long) MLDSA87_PUBLIC_KEY_SIZE);
+      errno = EINVAL;
+      return -1;
+    }
+
     public_key = palloc(p, public_keylen);
     res = sftp_msg_read_data2(p, &pkey_data, &pkey_datalen, public_keylen,
       &public_key);
@@ -9196,6 +9209,18 @@ static int mldsa87_p384_verify_signed_data(pool *p,
 
   len = sftp_msg_read_int2(p, &signature, &signature_len, &sig_len);
   if (len == 0) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  /* Make sure the signature is long enough for the fixed-size MLDSA87
+   * signature, plus the ECDSA P384 signature which follows it.
+   */
+  if (sig_len <= MLDSA87_SIG_SIZE) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "invalid MLDSA87-P384 signature length (%lu bytes), expected at least "
+      "%lu bytes", (unsigned long) sig_len,
+      (unsigned long) MLDSA87_SIG_SIZE);
     errno = EINVAL;
     return -1;
   }
