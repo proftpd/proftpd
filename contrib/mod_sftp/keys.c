@@ -2209,6 +2209,18 @@ static const char *get_key_type_desc(enum sftp_key_type_e key_type) {
       key_desc = "ED448";
       break;
 
+    case SFTP_KEY_MLDSA44_ED25519:
+      key_desc = "MLDSA44-ED25519";
+      break;
+
+    case SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM:
+      key_desc = "MLDSA44-ED25519@OPENSSH.COM";
+      break;
+
+    case SFTP_KEY_MLDSA87_P384:
+      key_desc = "MLDSA87-P384";
+      break;
+
     case SFTP_KEY_ECDSA_256_SK:
       key_desc = "ECDSA256-SK";
       break;
@@ -9980,6 +9992,15 @@ static enum sftp_key_type_e get_hostkey_type(pool *p,
 
   } else if (strcmp(key_desc, "ssh-ed448") == 0) {
     key_type = SFTP_KEY_ED448;
+
+  } else if (strcmp(key_desc, "ssh-mldsa44-ed25519") == 0) {
+    key_type = SFTP_KEY_MLDSA44_ED25519;
+
+  } else if (strcmp(key_desc, "ssh-mldsa44-ed25519@openssh.com") == 0) {
+    key_type = SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM;
+
+  } else if (strcmp(key_desc, "ssh-mldsa87-p384") == 0) {
+    key_type = SFTP_KEY_MLDSA87_P384;
 
   } else if (strcmp(key_desc, "ecdsa-sha2-nistp256") == 0) {
     key_type = SFTP_KEY_ECDSA_256;
