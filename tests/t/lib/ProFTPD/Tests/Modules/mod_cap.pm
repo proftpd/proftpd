@@ -36,9 +36,144 @@ my $TESTS = {
     test_class => [qw(bug forking rootprivs)],
   },
 
-  cap_sftp_setreuid_eagain_bug3923 => {
+  cap_rootrevoke_off_nonroot_user_mff_file_user_owner => {
     order => ++$order,
-    test_class => [qw(bug forking mod_sftp rootprivs)],
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_mff_file_group_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_mff_file_not_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_site_chgrp_file_user_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_site_chgrp_file_group_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_site_chgrp_file_not_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_userowner_config_file_user_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_userowner_config_file_group_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_userowner_config_file_not_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_userowner_config_file_not_exists => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_groupowner_config_file_user_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_groupowner_config_file_group_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_groupowner_config_file_not_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_groupowner_config_file_not_exists => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_mff_file_user_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_mff_file_group_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_mff_file_not_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_site_chgrp_file_user_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_site_chgrp_file_group_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_site_chgrp_file_not_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_userowner_config_file_user_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_userowner_config_file_group_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_userowner_config_file_not_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_userowner_config_file_not_exists => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_groupowner_config_file_user_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_groupowner_config_file_group_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_groupowner_config_file_not_owner => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_groupowner_config_file_not_exists => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
   },
 
 };
@@ -51,20 +186,451 @@ sub list_tests {
   return testsuite_get_runnable_tests($TESTS);
 }
 
-sub set_up {
+# Helper functions
+
+sub ftp_mff_unix_group {
   my $self = shift;
-  $self->SUPER::set_up(@_);
+  my $tmpdir = $self->{tmpdir};
 
-  # Make sure that mod_sftp does not complain about permissions on the hostkey
-  # files.
+  my $setup = shift;
+  my $path = shift;
+  my $root_login = shift;
+  my $root_revoke = shift;
+  my $failure_expected = shift;
+  $failure_expected = 0 unless defined($failure_expected);
 
-  my $rsa_host_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/ssh_host_rsa_key');
-  my $dsa_host_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/ssh_host_dsa_key');
+  my $other_gid = 9876;
 
-  unless (chmod(0400, $rsa_host_key, $dsa_host_key)) {
-    die("Can't set perms on $rsa_host_key, $dsa_host_key: $!");
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    RootLogin => $root_login,
+    RootRevoke => $root_revoke,
+
+    IfModules => {
+      'mod_cap.c' => {
+      },
+
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
   }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      $client->mff("UNIX.group=$other_gid;", $path);
+      my $resp_code = $client->response_code();
+      my $resp_msg = $client->response_msg();
+
+      my $expected = 213;
+      $self->assert($expected == $resp_code,
+        test_msg("Expected response code $expected, got $resp_code"));
+
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
 }
+
+sub ftp_site_chgrp {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $setup = shift;
+  my $path = shift;
+  my $root_login = shift;
+  my $root_revoke = shift;
+  my $failure_expected = shift;
+  $failure_expected = 0 unless defined($failure_expected);
+
+  my $other_gid = 9876;
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    RootLogin => $root_login,
+    RootRevoke => $root_revoke,
+
+    IfModules => {
+      'mod_cap.c' => {
+      },
+
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      $client->site('CHGRP', $other_gid, $path);
+      my $resp_code = $client->response_code();
+      my $resp_msg = $client->response_msg();
+
+      my $expected = 200;
+      $self->assert($expected == $resp_code,
+        test_msg("Expected response code $expected, got $resp_code"));
+
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub ftp_userowner_upload {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $setup = shift;
+  my $path = shift;
+  my $other_user = shift;
+  my $root_login = shift;
+  my $root_revoke = shift;
+  my $allow_overwrite = shift;
+
+  my $failure_expected = shift;
+  $failure_expected = 0 unless defined($failure_expected);
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'fileperms:20 xfer:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    AllowOverwrite => $allow_overwrite,
+    RootLogin => $root_login,
+    RootRevoke => $root_revoke,
+
+    IfModules => {
+      'mod_cap.c' => {
+      },
+
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Directory $tmpdir>
+  UserOwner $other_user
+</Directory>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      my $conn = $client->stor_raw($path);
+      if ($failure_expected) {
+        if ($conn) {
+          die("STOR succeeded unexpectedly");
+        }
+
+        my $resp_code = $client->response_code();
+        my $expected = 550;
+        $self->assert($expected == $resp_code,
+          test_msg("Expected response code $expected, got $resp_code"));
+
+      } else {
+        unless ($conn) {
+          die("STOR failed unexpectedly: " . $client->response_code() . " " .
+            $client->response_msg());
+        }
+
+        my $buf = "Hello, World!\n";
+        $conn->write($buf, length($buf), 25);
+        sleep(0.25);
+        eval { $conn->close() };
+
+        my $resp_code = $client->response_code();
+        my $resp_msg = $client->response_msg();
+        $self->assert_transfer_ok($resp_code, $resp_msg);
+      }
+
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  # Note that we do NOT do the test cleanup here; we need to leave the
+  # working directory there, for the caller to do post-session
+  # checks/assertions.
+
+  return $setup;
+}
+
+sub ftp_groupowner_upload {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $setup = shift;
+  my $path = shift;
+  my $other_group = shift;
+  my $root_login = shift;
+  my $root_revoke = shift;
+  my $allow_overwrite = shift;
+
+  my $failure_expected = shift;
+  $failure_expected = 0 unless defined($failure_expected);
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'fileperms:20 xfer:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    AllowOverwrite => $allow_overwrite,
+    RootLogin => $root_login,
+    RootRevoke => $root_revoke,
+
+    IfModules => {
+      'mod_cap.c' => {
+      },
+
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Directory $tmpdir>
+  GroupOwner $other_group
+</Directory>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      my $conn = $client->stor_raw($path);
+      if ($failure_expected) {
+        if ($conn) {
+          die("STOR succeeded unexpectedly");
+        }
+
+        my $resp_code = $client->response_code();
+        my $expected = 550;
+        $self->assert($expected == $resp_code,
+          test_msg("Expected response code $expected, got $resp_code"));
+
+      } else {
+        unless ($conn) {
+          die("STOR failed unexpectedly: " . $client->response_code() . " " .
+            $client->response_msg());
+        }
+
+        my $buf = "Hello, World!\n";
+        $conn->write($buf, length($buf), 25);
+        sleep(0.25);
+        eval { $conn->close() };
+
+        my $resp_code = $client->response_code();
+        my $resp_msg = $client->response_msg();
+        $self->assert_transfer_ok($resp_code, $resp_msg);
+      }
+
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  # Note that we do NOT do the test cleanup here; we need to leave the
+  # working directory there, for the caller to do post-session
+  # checks/assertions.
+
+  return $setup;
+}
+
+# Test cases
 
 sub cap_dac_override {
   my $self = shift;
@@ -492,129 +1058,1198 @@ sub cap_rootrevoke_default_bug3839 {
   test_cleanup($setup, $ex);
 }
 
-sub cap_sftp_setreuid_eagain_bug3923 {
+sub cap_rootrevoke_off_nonroot_user_mff_file_user_owner {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
   my $setup = test_setup($tmpdir, 'cap');
 
-  my $rsa_host_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/ssh_host_rsa_key');
-  my $dsa_host_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/ssh_host_dsa_key');
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
 
-  my $test_file = File::Spec->rel2abs("$tmpdir/test.txt");
+  } else {
+    die("Can't open $test_file: $!");
+  }
 
-  my $config = {
-    PidFile => $setup->{pid_file},
-    ScoreboardFile => $setup->{scoreboard_file},
-    SystemLog => $setup->{log_file},
-    TraceLog => $setup->{log_file},
-    Trace => 'DEFAULT:10 ssh2:20 sftp:20',
+  my $uid = $setup->{uid};
+  my $gid = $setup->{gid};
 
-    AuthUserFile => $setup->{auth_user_file},
-    AuthGroupFile => $setup->{auth_group_file},
-    AuthOrder => 'mod_auth_file.c',
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
 
-    IfModules => {
-      'mod_delay.c' => {
-        DelayEngine => 'off',
-      },
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  ftp_mff_unix_group($self, $setup, $test_file, $root_login, $root_revoke);
+}
 
-      'mod_sftp.c' => [
-        "SFTPEngine on",
-        "SFTPLog $setup->{log_file}",
-        "SFTPHostKey $rsa_host_key",
-        "SFTPHostKey $dsa_host_key",
-      ],
-    },
-  };
+sub cap_rootrevoke_off_nonroot_user_mff_file_group_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
 
-  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
-    $config);
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
 
-  require Net::SSH2;
+  } else {
+    die("Can't open $test_file: $!");
+  }
 
-  # Open pipes, for use between the parent and child processes.  Specifically,
-  # the child will indicate when it's done with its test by writing a message
-  # to the parent.
-  my ($rfh, $wfh);
-  unless (pipe($rfh, $wfh)) {
-    die("Can't open pipe: $!");
+  # This GID matches what setup uses, resulting in a file owned by the GID of
+  # the logged-in user.
+  my $uid = 100;
+  my $gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
+
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  ftp_mff_unix_group($self, $setup, $test_file, $root_login, $root_revoke);
+}
+
+sub cap_rootrevoke_off_nonroot_user_mff_file_not_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # These IDs do not match what setup uses, resulting in a file owned by
+  # UID/GIDs other than that of the logged-in user.
+  my $uid = 100;
+  my $gid = 100;
+
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
+
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  ftp_mff_unix_group($self, $setup, $test_file, $root_login, $root_revoke);
+}
+
+sub cap_rootrevoke_off_nonroot_user_site_chgrp_file_user_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $uid = $setup->{uid};
+  my $gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
+
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+}
+
+sub cap_rootrevoke_off_nonroot_user_site_chgrp_file_group_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # This GID matches what setup uses, resulting in a file owned by the GID of
+  # the logged-in user.
+  my $uid = 100;
+  my $gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
+
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+}
+
+sub cap_rootrevoke_off_nonroot_user_site_chgrp_file_not_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # These IDs do not match what setup uses, resulting in a file owned by
+  # UID/GIDs other than that of the logged-in user.
+  my $uid = 100;
+  my $gid = 100;
+
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
+
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+}
+
+sub cap_rootrevoke_off_nonroot_user_userowner_config_file_user_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  if ($< == 0) {
+    unless (chown($setup->{uid}, $setup->{gid}, $test_file)) {
+      die("Can't set owner of $test_file to $setup->{uid}/$setup->{gid}: $!");
+    }
   }
 
   my $ex;
 
-  # Ignore SIGPIPE
-  local $SIG{PIPE} = sub { };
+  eval {
+    my $root_login = 'off';
+    my $root_revoke = 'off';
 
-  # Fork child
-  $self->handle_sigchld();
-  defined(my $pid = fork()) or die("Can't fork: $!");
-  if ($pid) {
-    eval {
-      sleep(1);
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
 
-      my $ssh2 = Net::SSH2->new();
-      unless ($ssh2->connect('127.0.0.1', $port)) {
-        my ($err_code, $err_name, $err_str) = $ssh2->error();
-        die("Can't connect to SSH2 server: [$err_name] ($err_code) $err_str");
-      }
+    ftp_userowner_upload($self, $setup, $test_file, $other_user,
+      $root_login, $root_revoke, $allow_overwrite);
 
-      unless ($ssh2->auth_password($setup->{user}, $setup->{passwd})) {
-        my ($err_code, $err_name, $err_str) = $ssh2->error();
-        die("Can't login to SSH2 server: [$err_name] ($err_code) $err_str");
-      }
-
-      my $sftp = $ssh2->sftp();
-      unless ($sftp) {
-        my ($err_code, $err_name, $err_str) = $ssh2->error();
-        die("Can't use SFTP on SSH2 server: [$err_name] ($err_code) $err_str");
-      }
-
-      my $fh = $sftp->open('test.txt', O_WRONLY|O_CREAT|O_TRUNC, 0644);
-      unless ($fh) {
-        my ($err_code, $err_name) = $sftp->error();
-        die("Can't open test.txt: [$err_name] ($err_code)");
-      }
-
-      my $buf = "Hello, World!\n";
-      print $fh $buf;
-
-      # To issue the FXP_CLOSE, we have to explicitly destroy the filehandle
-      $fh = undef;
-
-      $sftp = undef;
-      $ssh2->disconnect();
-
-      $self->assert(-f $test_file,
-        test_msg("File $test_file does not exist as expected"));
-
-      my $owning_uid = (stat($test_file))[4];
-      my $owning_gid = (stat($test_file))[5];
-
-      $self->assert($owning_uid == $setup->{uid},
-        test_msg("Expected owner UID $setup->{uid}, got $owning_uid"));
-      $self->assert($owning_gid == $setup->{gid},
-        test_msg("Expected owner GID $setup->{gid}, got $owning_gid"));
-    };
-    if ($@) {
-      $ex = $@;
-    }
-
-    $wfh->print("done\n");
-    $wfh->flush();
-
-  } else {
-    eval { server_wait($setup->{config_file}, $rfh) };
-    if ($@) {
-      warn($@);
-      exit 1;
-    }
-
-    exit 0;
+    my $owning_uid = (stat($test_file))[4];
+    $self->assert($other_id == $owning_uid,
+      test_msg("Expected UID $other_id, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
   }
 
-  # Stop server
-  server_stop($setup->{pid_file});
-  $self->assert_child_ok($pid);
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_nonroot_user_userowner_config_file_group_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $orig_uid = 100;
+
+  if ($< == 0) {
+    unless (chown($orig_uid, $setup->{gid}, $test_file)) {
+      die("Can't set owner of $test_file to $orig_uid/$setup->{gid}: $!");
+    }
+  }
+
+  my $ex;
+
+  # Interestingly, in this situation we do NOT see the UserOwner's UID here,
+  # and the upload fails with "Permission denied", because the logged-in user
+  # cannot open the file.
+
+  eval {
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
+
+    ftp_userowner_upload($self, $setup, $test_file, $other_user,
+      $root_login, $root_revoke, $allow_overwrite, 1);
+
+    my $owning_uid = (stat($test_file))[4];
+
+    $self->assert($orig_uid == $owning_uid,
+      test_msg("Expected UID $orig_uid, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_nonroot_user_userowner_config_file_not_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $orig_uid = 100;
+  my $orig_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($orig_uid, $orig_gid, $test_file)) {
+      die("Can't set owner of $test_file to $orig_uid/$orig_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
+
+    ftp_userowner_upload($self, $setup, $test_file, $other_user,
+      $root_login, $root_revoke, $allow_overwrite, 1);
+
+    my $owning_uid = (stat($test_file))[4];
+
+    $self->assert($orig_uid == $owning_uid,
+      test_msg("Expected UID $orig_uid, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_nonroot_user_userowner_config_file_not_exists {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+
+  my $ex;
+
+  eval {
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    # We have do not have an existing file, thus no need for AllowOverwrite.
+    my $allow_overwrite = 'off';
+
+    ftp_userowner_upload($self, $setup, $test_file, $other_user,
+      $root_login, $root_revoke, $allow_overwrite);
+
+    my $owning_uid = (stat($test_file))[4];
+
+    $self->assert($other_id == $owning_uid,
+      test_msg("Expected UID $other_id, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_nonroot_user_groupowner_config_file_user_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_group = 'wu-ftpd';
+  my $other_gid = 6789;
+
+  auth_group_write($setup->{auth_group_file}, $other_group, $other_gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  if ($< == 0) {
+    unless (chown($setup->{uid}, $setup->{gid}, $test_file)) {
+      die("Can't set owner of $test_file to $setup->{uid}/$setup->{gid}: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
+
+    ftp_groupowner_upload($self, $setup, $test_file, $other_group,
+      $root_login, $root_revoke, $allow_overwrite);
+
+    my $owning_gid = (stat($test_file))[5];
+    $self->assert($other_gid == $owning_gid,
+      test_msg("Expected GID $other_gid, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_nonroot_user_groupowner_config_file_group_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_group = 'wu-ftpd';
+  my $other_gid = 6789;
+
+  auth_group_write($setup->{auth_group_file}, $other_group, $other_gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $orig_uid = 100;
+
+  if ($< == 0) {
+    unless (chown($orig_uid, $setup->{gid}, $test_file)) {
+      die("Can't set owner of $test_file to $orig_uid/$setup->{gid}: $!");
+    }
+  }
+
+  my $ex;
+
+  # Interestingly, in this situation we do NOT see the GroupOwner's GID here,
+  # and the upload fails with "Permission denied", because the logged-in user
+  # cannot open the file.
+
+  eval {
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
+
+    ftp_groupowner_upload($self, $setup, $test_file, $other_group,
+      $root_login, $root_revoke, $allow_overwrite, 1);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($setup->{gid} == $owning_gid,
+      test_msg("Expected GID $setup->{gid}, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_nonroot_user_groupowner_config_file_not_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_group = 'wu-ftpd';
+  my $other_gid = 6789;
+
+  auth_group_write($setup->{auth_group_file}, $other_group, $other_gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $orig_uid = 100;
+  my $orig_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($orig_uid, $orig_gid, $test_file)) {
+      die("Can't set owner of $test_file to $orig_uid/$orig_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
+
+    ftp_groupowner_upload($self, $setup, $test_file, $other_group,
+      $root_login, $root_revoke, $allow_overwrite, 1);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($orig_gid == $owning_gid,
+      test_msg("Expected GID $orig_gid, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_nonroot_user_groupowner_config_file_not_exists {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_group = 'wu-ftpd';
+  my $other_gid = 6789;
+
+  auth_group_write($setup->{auth_group_file}, $other_group, $other_gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+
+  my $ex;
+
+  eval {
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    # We do not have an existing file, thus no need for AllowOverwrite.
+    my $allow_overwrite = 'off';
+
+    ftp_groupowner_upload($self, $setup, $test_file, $other_group,
+      $root_login, $root_revoke, $allow_overwrite);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($other_gid == $owning_gid,
+      test_msg("Expected GID $other_gid, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_root_user_mff_file_user_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # We don't have setup here yet, but these IDs match what setup uses,
+  # resulting in a file owned by the UID/GID of the logged-in user.
+  my $uid = $setup->{uid};
+  my $gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
+
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  ftp_mff_unix_group($self, $setup, $test_file, $root_login, $root_revoke);
+}
+
+sub cap_rootrevoke_off_root_user_mff_file_group_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # We don't have setup here yet, but this GID matches what setup uses,
+  # resulting in a file owned by the GID of the logged-in user.
+  my $uid = 100;
+  my $gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
+
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  ftp_mff_unix_group($self, $setup, $test_file, $root_login, $root_revoke);
+}
+
+sub cap_rootrevoke_off_root_user_mff_file_not_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # These IDs do not match what setup uses, resulting in a file owned by
+  # UID/GIDs other than that of the logged-in user.
+  my $uid = 100;
+  my $gid = 100;
+
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
+
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  ftp_mff_unix_group($self, $setup, $test_file, $root_login, $root_revoke);
+}
+
+sub cap_rootrevoke_off_root_user_site_chgrp_file_user_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $uid = $setup->{uid};
+  my $gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
+
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+}
+
+sub cap_rootrevoke_off_root_user_site_chgrp_file_group_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # This GID matches what setup uses, resulting in a file owned by the GID of
+  # the logged-in user.
+  my $uid = 100;
+  my $gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
+
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+}
+
+sub cap_rootrevoke_off_root_user_site_chgrp_file_not_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # These IDs do not match what setup uses, resulting in a file owned by
+  # UID/GIDs other than that of the logged-in user.
+  my $uid = 100;
+  my $gid = 100;
+
+  if ($< == 0) {
+    unless (chown($uid, $gid, $test_file)) {
+      die("Can't set owner of $test_file to $uid/$gid: $!");
+    }
+  }
+
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+}
+
+sub cap_rootrevoke_off_root_user_userowner_config_file_user_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  if ($< == 0) {
+    unless (chown($setup->{uid}, $setup->{gid}, $test_file)) {
+      die("Can't set owner of $test_file to $setup->{uid}/$setup->{gid}: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
+
+    ftp_userowner_upload($self, $setup, $test_file, $other_user,
+      $root_login, $root_revoke, $allow_overwrite);
+
+    my $owning_uid = (stat($test_file))[4];
+    $self->assert($other_id == $owning_uid,
+      test_msg("Expected UID $other_id, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_root_user_userowner_config_file_group_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $orig_uid = 100;
+
+  if ($< == 0) {
+    unless (chown($orig_uid, $setup->{gid}, $test_file)) {
+      die("Can't set owner of $test_file to $orig_uid/$setup->{gid}: $!");
+    }
+  }
+
+  my $ex;
+
+  # Interestingly, in this situation we do NOT see the UserOwner's UID here,
+  # and the upload fails with "Permission denied", because the logged-in user
+  # cannot open the file -- even though the logged-in user has root privs.
+  # Why not?  Because of mod_cap.  Nice.
+
+  eval {
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
+
+    ftp_userowner_upload($self, $setup, $test_file, $other_user,
+      $root_login, $root_revoke, $allow_overwrite, 1);
+
+    my $owning_uid = (stat($test_file))[4];
+
+    $self->assert($orig_uid == $owning_uid,
+      test_msg("Expected UID $orig_uid, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_root_user_userowner_config_file_not_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $orig_uid = 100;
+  my $orig_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($orig_uid, $orig_gid, $test_file)) {
+      die("Can't set owner of $test_file to $orig_uid/$orig_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
+
+    ftp_userowner_upload($self, $setup, $test_file, $other_user,
+      $root_login, $root_revoke, $allow_overwrite, 1);
+
+    my $owning_uid = (stat($test_file))[4];
+
+    $self->assert($orig_uid == $owning_uid,
+      test_msg("Expected UID $orig_uid, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_root_user_userowner_config_file_not_exists {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+
+  my $ex;
+
+  eval {
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    # We have do not have an existing file, thus no need for AllowOverwrite.
+    my $allow_overwrite = 'off';
+
+    ftp_userowner_upload($self, $setup, $test_file, $other_user,
+      $root_login, $root_revoke, $allow_overwrite);
+
+    my $owning_uid = (stat($test_file))[4];
+
+    $self->assert($other_id == $owning_uid,
+      test_msg("Expected UID $other_id, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_root_user_groupowner_config_file_user_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_group = 'wu-ftpd';
+  my $other_gid = 6789;
+
+  auth_group_write($setup->{auth_group_file}, $other_group, $other_gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  if ($< == 0) {
+    unless (chown($setup->{uid}, $setup->{gid}, $test_file)) {
+      die("Can't set owner of $test_file to $setup->{uid}/$setup->{gid}: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
+
+    ftp_groupowner_upload($self, $setup, $test_file, $other_group,
+      $root_login, $root_revoke, $allow_overwrite);
+
+    my $owning_gid = (stat($test_file))[5];
+    $self->assert($other_gid == $owning_gid,
+      test_msg("Expected GID $other_gid, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_root_user_groupowner_config_file_group_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_group = 'wu-ftpd';
+  my $other_gid = 6789;
+
+  auth_group_write($setup->{auth_group_file}, $other_group, $other_gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $orig_uid = 100;
+
+  if ($< == 0) {
+    unless (chown($orig_uid, $setup->{gid}, $test_file)) {
+      die("Can't set owner of $test_file to $orig_uid/$setup->{gid}: $!");
+    }
+  }
+
+  my $ex;
+
+  # Interestingly, in this situation we do NOT see the GroupOwner's GID here,
+  # and the upload fails with "Permission denied", because the logged-in user
+  # cannot open the file -- even though the logged-in user has root privs.
+  # Why not?  Because of mod_cap.  Nice.
+
+  eval {
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
+
+    ftp_groupowner_upload($self, $setup, $test_file, $other_group,
+      $root_login, $root_revoke, $allow_overwrite, 1);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($setup->{gid} == $owning_gid,
+      test_msg("Expected GID $setup->{gid}, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_root_user_groupowner_config_file_not_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_group = 'wu-ftpd';
+  my $other_gid = 6789;
+
+  auth_group_write($setup->{auth_group_file}, $other_group, $other_gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $orig_uid = 100;
+  my $orig_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($orig_uid, $orig_gid, $test_file)) {
+      die("Can't set owner of $test_file to $orig_uid/$orig_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    # We have an existing file, thus need AllowOverwrite on.
+    my $allow_overwrite = 'on';
+
+    ftp_groupowner_upload($self, $setup, $test_file, $other_group,
+      $root_login, $root_revoke, $allow_overwrite, 1);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($orig_gid == $owning_gid,
+      test_msg("Expected GID $orig_gid, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_root_user_groupowner_config_file_not_exists {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_group = 'wu-ftpd';
+  my $other_gid = 6789;
+
+  auth_group_write($setup->{auth_group_file}, $other_group, $other_gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+
+  my $ex;
+
+  eval {
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    # We do not have an existing file, thus no need for AllowOverwrite.
+    my $allow_overwrite = 'off';
+
+    ftp_groupowner_upload($self, $setup, $test_file, $other_group,
+      $root_login, $root_revoke, $allow_overwrite);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($other_gid == $owning_gid,
+      test_msg("Expected GID $other_gid, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
 
   test_cleanup($setup, $ex);
 }
