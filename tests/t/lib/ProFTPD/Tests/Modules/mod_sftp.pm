@@ -19003,7 +19003,7 @@ sub sftp_ext_hostkeys_prove_rsa_sha1_hostkey {
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      my $sftp = '/Users/tj/local/openssh-20261208/bin/sftp';
+      my $sftp = 'sftp';
 
       my @cmd = (
         $sftp,
