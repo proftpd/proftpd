@@ -10181,14 +10181,16 @@ static const unsigned char *prove_hostkey(pool *p,
 
     kex_hostkey_type = sftp_kex_get_hostkey_type();
     switch (kex_hostkey_type) {
-      case SFTP_KEY_RSA:
       case SFTP_KEY_RSA_SHA256:
       case SFTP_KEY_RSA_SHA512:
         hostkey_type = kex_hostkey_type;
         break;
 
       default:
-#if defined(HAVE_SHA256_OPENSSL)
+#if defined(HAVE_SHA512_OPENSSL)
+        /* Use SHA512 signatures for RSA host keys. */
+        hostkey_type = SFTP_KEY_RSA_SHA512;
+#elif defined(HAVE_SHA256_OPENSSL)
         /* Use SHA256 signatures for RSA host keys. */
         hostkey_type = SFTP_KEY_RSA_SHA256;
 #endif /* HAVE_SHA256_OPENSSL */
