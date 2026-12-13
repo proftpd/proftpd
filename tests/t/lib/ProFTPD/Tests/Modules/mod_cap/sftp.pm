@@ -21,17 +21,47 @@ my $TESTS = {
     test_class => [qw(bug forking mod_sftp rootprivs)],
   },
 
-  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner => {
+  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner_other_user => {
     order => ++$order,
     test_class => [qw(forking mod_sftp rootprivs)],
   },
 
-  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner => {
+  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner_other_user => {
     order => ++$order,
     test_class => [qw(forking mod_sftp rootprivs)],
   },
 
-  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner => {
+  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_other_user => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner_other_group => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner_other_group => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_other_group => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner_own_group => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner_own_group => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_own_group => {
     order => ++$order,
     test_class => [qw(forking mod_sftp rootprivs)],
   },
@@ -91,17 +121,47 @@ my $TESTS = {
     test_class => [qw(forking mod_sftp rootprivs)],
   },
 
-  cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner => {
+  cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner_other_user => {
     order => ++$order,
     test_class => [qw(forking mod_sftp rootprivs)],
   },
 
-  cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner => {
+  cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner_other_user => {
     order => ++$order,
     test_class => [qw(forking mod_sftp rootprivs)],
   },
 
-  cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner => {
+  cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_other_user => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner_other_group => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner_other_group => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_other_group => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner_own_group => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner_own_group => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_own_group => {
     order => ++$order,
     test_class => [qw(forking mod_sftp rootprivs)],
   },
@@ -188,18 +248,18 @@ sub set_up {
 
 # Helper functions
 
-sub sftp_setstat {
+sub sftp_setstat_owner {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
 
   my $setup = shift;
   my $path = shift;
+  my $other_uid = shift;
+  my $other_gid = shift;
   my $root_login = shift;
   my $root_revoke = shift;
   my $failure_expected = shift;
   $failure_expected = 0 unless defined($failure_expected);
-
-  my $other_gid = 9876;
 
   my $rsa_host_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/ssh_host_rsa_key');
   my $dsa_host_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/ssh_host_dsa_key');
@@ -277,7 +337,10 @@ sub sftp_setstat {
         die("Can't use SFTP on SSH2 server: [$err_name] ($err_code) $err_str");
       }
 
-      my $res = $sftp->setstat($path, gid => $other_gid);
+      my $res = $sftp->setstat($path,
+        uid => $other_uid,
+        gid => $other_gid
+      );
       unless ($res) {
         my ($err_code, $err_name) = $sftp->error();
         die("Can't setstat $path: [$err_name] ($err_code)");
@@ -289,6 +352,8 @@ sub sftp_setstat {
         die("Can't stat $path: [$err_name] ($err_code)");
       }
 
+      $self->assert($attrs->{uid} == $other_uid,
+        test_msg("Expected UID $other_uid, got $attrs->{uid}"));
       $self->assert($attrs->{gid} == $other_gid,
         test_msg("Expected GID $other_gid, got $attrs->{gid}"));
 
@@ -910,7 +975,7 @@ sub cap_sftp_setreuid_eagain_bug3923 {
   test_cleanup($setup, $ex);
 }
 
-sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner {
+sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner_other_user {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
   my $setup = test_setup($tmpdir, 'cap');
@@ -923,21 +988,23 @@ sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $uid = $setup->{uid};
-  my $gid = $setup->{gid};
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
+  my $other_uid = 9876;
   my $root_login = 'off';
   my $root_revoke = 'off';
-  sftp_setstat($self, $setup, $test_file, $root_login, $root_revoke);
+  sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
+    $root_login, $root_revoke);
 }
 
-sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner {
+sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner_other_user {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
   my $setup = test_setup($tmpdir, 'cap');
@@ -952,21 +1019,23 @@ sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner {
 
   # This GID matches what setup uses, resulting in a file owned by the GID of
   # the logged-in user.
-  my $uid = 100;
-  my $gid = $setup->{gid};
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
+  my $other_uid = 9876;
   my $root_login = 'off';
   my $root_revoke = 'off';
-  sftp_setstat($self, $setup, $test_file, $root_login, $root_revoke);
+  sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
+    $root_login, $root_revoke);
 }
 
-sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner {
+sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_other_user {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
   my $setup = test_setup($tmpdir, 'cap');
@@ -981,18 +1050,211 @@ sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner {
 
   # These IDs do not match what setup uses, resulting in a file owned by
   # UID/GIDs other than that of the logged-in user.
-  my $uid = 100;
-  my $gid = 100;
+  my $file_uid = 100;
+  my $file_gid = 100;
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $other_uid = 9876;
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $other_gid = 9876;
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # This GID matches what setup uses, resulting in a file owned by the GID of
+  # the logged-in user.
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $other_gid = 9876;
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # These IDs do not match what setup uses, resulting in a file owned by
+  # UID/GIDs other than that of the logged-in user.
+  my $file_uid = 100;
+  my $file_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $other_gid = 9876;
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner_own_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $own_gid = 777;
+  auth_group_write($setup->{auth_group_file}, 'other', $own_gid,
+    $setup->{user});
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
   my $root_login = 'off';
   my $root_revoke = 'off';
-  sftp_setstat($self, $setup, $test_file, $root_login, $root_revoke);
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $own_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner_own_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $own_gid = 777;
+  auth_group_write($setup->{auth_group_file}, 'other', $own_gid,
+    $setup->{user});
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # This GID matches what setup uses, resulting in a file owned by the GID of
+  # the logged-in user.
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $own_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_own_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $own_gid = 777;
+  auth_group_write($setup->{auth_group_file}, 'other', $own_gid,
+    $setup->{user});
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # These IDs do not match what setup uses, resulting in a file owned by
+  # UID/GIDs other than that of the logged-in user.
+  my $file_uid = 100;
+  my $file_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $root_login = 'off';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $own_gid,
+    $root_login, $root_revoke);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_fsetstat_file_user_owner {
@@ -1008,12 +1270,12 @@ sub cap_sftp_rootrevoke_off_nonroot_user_fsetstat_file_user_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $uid = $setup->{uid};
-  my $gid = $setup->{gid};
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -1037,12 +1299,12 @@ sub cap_sftp_rootrevoke_off_nonroot_user_fsetstat_file_group_owner {
 
   # This GID matches what setup uses, resulting in a file owned by the GID of
   # the logged-in user.
-  my $uid = 100;
-  my $gid = $setup->{gid};
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -1066,12 +1328,12 @@ sub cap_sftp_rootrevoke_off_nonroot_user_fsetstat_file_not_owner {
 
   # These IDs do not match what setup uses, resulting in a file owned by
   # UID/GIDs other than that of the logged-in user.
-  my $uid = 100;
-  my $gid = 100;
+  my $file_uid = 100;
+  my $file_gid = 100;
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -1100,12 +1362,12 @@ sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_file_user_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $uid = $setup->{uid};
-  my $gid = $setup->{gid};
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -1176,11 +1438,12 @@ sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_file_group_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $orig_uid = 100;
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($orig_uid, $setup->{gid}, $test_file)) {
-      die("Can't set owner of $test_file to $orig_uid/$setup->{gid}: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -1201,8 +1464,8 @@ sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_file_group_owner {
       $root_login, $root_revoke, $allow_overwrite, 1);
 
     my $owning_uid = (stat($test_file))[4];
-    $self->assert($orig_uid == $owning_uid,
-      test_msg("Expected UID $orig_uid, got $owning_uid"));
+    $self->assert($file_uid == $owning_uid,
+      test_msg("Expected UID $file_uid, got $owning_uid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -1231,12 +1494,12 @@ sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_file_not_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $orig_uid = 100;
-  my $orig_gid = 100;
+  my $file_uid = 100;
+  my $file_gid = 100;
 
   if ($< == 0) {
-    unless (chown($orig_uid, $orig_gid, $test_file)) {
-      die("Can't set owner of $test_file to $orig_uid/$orig_gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -1253,8 +1516,8 @@ sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_file_not_owner {
       $root_login, $root_revoke, $allow_overwrite, 1);
 
     my $owning_uid = (stat($test_file))[4];
-    $self->assert($orig_uid == $owning_uid,
-      test_msg("Expected UID $orig_uid, got $owning_uid"));
+    $self->assert($file_uid == $owning_uid,
+      test_msg("Expected UID $file_uid, got $owning_uid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -1342,12 +1605,12 @@ sub cap_sftp_rootrevoke_off_nonroot_user_groupowner_config_file_user_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $uid = $setup->{uid};
-  my $gid = $setup->{gid};
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -1416,12 +1679,12 @@ sub cap_sftp_rootrevoke_off_nonroot_user_groupowner_config_file_group_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $uid = 100;
-  my $gid = $setup->{gid};
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -1443,7 +1706,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_groupowner_config_file_group_owner {
 
     my $owning_gid = (stat($test_file))[5];
     $self->assert($setup->{gid} == $owning_gid,
-      test_msg("Expected GID $setup->{gid}, got $owning_gid"));
+      test_msg("Expected GID $file_gid, got $owning_gid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -1470,12 +1733,12 @@ sub cap_sftp_rootrevoke_off_nonroot_user_groupowner_config_file_not_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $orig_uid = 100;
-  my $orig_gid = 100;
+  my $file_uid = 100;
+  my $file_gid = 100;
 
   if ($< == 0) {
-    unless (chown($orig_uid, $orig_gid, $test_file)) {
-      die("Can't set owner of $test_file to $orig_uid/$orig_gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -1492,8 +1755,8 @@ sub cap_sftp_rootrevoke_off_nonroot_user_groupowner_config_file_not_owner {
       $root_login, $root_revoke, $allow_overwrite, 1);
 
     my $owning_gid = (stat($test_file))[5];
-    $self->assert($orig_gid == $owning_gid,
-      test_msg("Expected GID $orig_gid, got $owning_gid"));
+    $self->assert($file_gid == $owning_gid,
+      test_msg("Expected GID $file_gid, got $owning_gid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -1561,7 +1824,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_groupowner_config_file_not_exists {
   test_cleanup($setup, $ex);
 }
 
-sub cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner {
+sub cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner_other_user {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
 
@@ -1580,21 +1843,23 @@ sub cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $uid = $setup->{uid};
-  my $gid = $setup->{gid};
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
+  my $other_uid = 9876;
   my $root_login = 'on';
   my $root_revoke = 'off';
-  sftp_setstat($self, $setup, $test_file, $root_login, $root_revoke);
+  sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
+    $root_login, $root_revoke);
 }
 
-sub cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner {
+sub cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner_other_user {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
 
@@ -1615,21 +1880,23 @@ sub cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner {
 
   # This GID matches what setup uses, resulting in a file owned by the GID of
   # the logged-in user.
-  my $uid = 100;
-  my $gid = $setup->{gid};
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
+  my $other_uid = 9876;
   my $root_login = 'on';
   my $root_revoke = 'off';
-  sftp_setstat($self, $setup, $test_file, $root_login, $root_revoke);
+  sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
+    $root_login, $root_revoke);
 }
 
-sub cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner {
+sub cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_other_user {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
 
@@ -1650,18 +1917,247 @@ sub cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner {
 
   # These IDs do not match what setup uses, resulting in a file owned by
   # UID/GIDs other than that of the logged-in user.
-  my $uid = 100;
-  my $gid = 100;
+  my $file_uid = 100;
+  my $file_gid = 100;
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $other_uid = 9876;
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $other_gid = 9876;
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # This GID matches what setup uses, resulting in a file owned by the GID of
+  # the logged-in user.
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $other_gid = 9876;
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # These IDs do not match what setup uses, resulting in a file owned by
+  # UID/GIDs other than that of the logged-in user.
+  my $file_uid = 100;
+  my $file_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $other_gid = 9876;
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner_own_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $own_gid = 777;
+  auth_group_write($setup->{auth_group_file}, 'other', $own_gid,
+    $setup->{user});
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
   my $root_login = 'on';
   my $root_revoke = 'off';
-  sftp_setstat($self, $setup, $test_file, $root_login, $root_revoke);
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $own_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner_own_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $own_gid = 777;
+  auth_group_write($setup->{auth_group_file}, 'other', $own_gid,
+    $setup->{user});
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # This GID matches what setup uses, resulting in a file owned by the GID of
+  # the logged-in user.
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $own_gid,
+    $root_login, $root_revoke);
+}
+
+sub cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_own_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $own_gid = 777;
+  auth_group_write($setup->{auth_group_file}, 'other', $own_gid,
+    $setup->{user});
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # These IDs do not match what setup uses, resulting in a file owned by
+  # UID/GIDs other than that of the logged-in user.
+  my $file_uid = 100;
+  my $file_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $root_login = 'on';
+  my $root_revoke = 'off';
+  sftp_setstat_owner($self, $setup, $test_file, $file_uid, $own_gid,
+    $root_login, $root_revoke);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_fsetstat_file_user_owner {
@@ -1683,12 +2179,12 @@ sub cap_sftp_rootrevoke_off_root_user_fsetstat_file_user_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $uid = $setup->{uid};
-  my $gid = $setup->{gid};
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
