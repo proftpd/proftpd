@@ -101,6 +101,21 @@ my $TESTS = {
     test_class => [qw(forking mod_sftp rootprivs)],
   },
 
+  cap_sftp_rootrevoke_off_nonroot_user_userowner_config_setstat_file_user_owner_other_user => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_nonroot_user_userowner_config_setstat_file_group_owner_other_user => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_nonroot_user_userowner_config_setstat_file_not_owner_other_user => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
   cap_sftp_rootrevoke_off_nonroot_user_groupowner_config_file_user_owner => {
     order => ++$order,
     test_class => [qw(forking mod_sftp rootprivs)],
@@ -197,6 +212,21 @@ my $TESTS = {
   },
 
   cap_sftp_rootrevoke_off_root_user_userowner_config_file_not_exists => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_root_user_userowner_config_setstat_file_user_owner_other_user => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_root_user_userowner_config_setstat_file_group_owner_other_user => {
+    order => ++$order,
+    test_class => [qw(forking mod_sftp rootprivs)],
+  },
+
+  cap_sftp_rootrevoke_off_root_user_userowner_config_setstat_file_not_owner_other_user => {
     order => ++$order,
     test_class => [qw(forking mod_sftp rootprivs)],
   },
@@ -520,6 +550,162 @@ sub sftp_fsetstat {
   $self->assert_child_ok($pid);
 
   test_cleanup($setup, $ex);
+}
+
+sub sftp_userowner_setstat_owner {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $setup = shift;
+  my $path = shift;
+  my $other_user = shift;
+  my $other_uid = shift;
+  my $other_gid = shift;
+  my $root_login = shift;
+  my $root_revoke = shift;
+
+  my $failure_expected = shift;
+  $failure_expected = 0 unless defined($failure_expected);
+
+  my $rsa_host_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/ssh_host_rsa_key');
+  my $dsa_host_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/ssh_host_dsa_key');
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'fileperms:20 ssh2:30 sftp:30',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    RootLogin => $root_login,
+    RootRevoke => $root_revoke,
+
+    IfModules => {
+      'mod_cap.c' => {
+      },
+
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_sftp.c' => [
+        "SFTPEngine on",
+        "SFTPLog $setup->{log_file}",
+        "SFTPHostKey $rsa_host_key",
+        "SFTPHostKey $dsa_host_key",
+      ],
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Directory $tmpdir>
+  UserOwner $other_user
+</Directory>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  require Net::SSH2;
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Ignore SIGPIPE
+  local $SIG{PIPE} = sub { };
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      sleep(1);
+
+      my $ssh2 = Net::SSH2->new();
+      unless ($ssh2->connect('127.0.0.1', $port)) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't connect to SSH2 server: [$err_name] ($err_code) $err_str");
+      }
+
+      unless ($ssh2->auth_password($setup->{user}, $setup->{passwd})) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't login to SSH2 server: [$err_name] ($err_code) $err_str");
+      }
+
+      my $sftp = $ssh2->sftp();
+      unless ($sftp) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't use SFTP on SSH2 server: [$err_name] ($err_code) $err_str");
+      }
+
+      my $res = $sftp->setstat($path,
+        uid => $other_uid,
+        gid => $other_gid
+      );
+      unless ($res) {
+        my ($err_code, $err_name) = $sftp->error();
+        die("Can't setstat $path: [$err_name] ($err_code)");
+      }
+
+      my $attrs = $sftp->stat($path);
+      unless ($attrs) {
+        my ($err_code, $err_name) = $sftp->error();
+        die("Can't stat $path: [$err_name] ($err_code)");
+      }
+
+      $self->assert($attrs->{uid} == $other_uid,
+        test_msg("Expected UID $other_uid, got $attrs->{uid}"));
+      $self->assert($attrs->{gid} == $other_gid,
+        test_msg("Expected GID $other_gid, got $attrs->{gid}"));
+
+      $sftp = undef;
+      $ssh2->disconnect();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  # Note that we do NOT do the test cleanup here; we need to leave the
+  # working directory there, for the caller to do post-session
+  # checks/assertions.
+
+  return $setup;
 }
 
 sub sftp_userowner_upload {
@@ -1587,6 +1773,156 @@ sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_file_not_exists {
   test_cleanup($setup, $ex);
 }
 
+sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_setstat_file_user_owner_other_user {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $other_uid = 5432;
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    sftp_userowner_setstat_owner($self, $setup, $test_file, $other_user,
+      $other_uid, $file_gid, $root_login, $root_revoke);
+
+    my $owning_uid = (stat($test_file))[4];
+    $self->assert($other_uid == $owning_uid,
+      test_msg("Expected UID $other_uid, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_setstat_file_group_owner_other_user {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $other_uid = 5432;
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    sftp_userowner_setstat_owner($self, $setup, $test_file, $other_user,
+      $other_uid, $file_gid, $root_login, $root_revoke);
+
+    my $owning_uid = (stat($test_file))[4];
+    $self->assert($other_uid == $owning_uid,
+      test_msg("Expected UID $other_uid, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_setstat_file_not_owner_other_user {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = 100;
+  my $file_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $other_uid = 5432;
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    sftp_userowner_setstat_owner($self, $setup, $test_file, $other_user,
+      $other_uid, $file_gid, $root_login, $root_revoke);
+
+    my $owning_uid = (stat($test_file))[4];
+    $self->assert($other_uid == $owning_uid,
+      test_msg("Expected UID $other_uid, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
 sub cap_sftp_rootrevoke_off_nonroot_user_groupowner_config_file_user_owner {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
@@ -2523,6 +2859,230 @@ sub cap_sftp_rootrevoke_off_root_user_userowner_config_file_not_exists {
     } else {
       die("Can't read $setup->{log_file}: $!");
     }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_sftp_rootrevoke_off_root_user_userowner_config_setstat_file_user_owner_other_user {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $other_uid = 5432;
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    sftp_userowner_setstat_owner($self, $setup, $test_file, $other_user,
+      $other_uid, $file_gid, $root_login, $root_revoke);
+
+    my $owning_uid = (stat($test_file))[4];
+    $self->assert($other_uid == $owning_uid,
+      test_msg("Expected UID $other_uid, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_sftp_rootrevoke_off_root_user_userowner_config_setstat_file_group_owner_other_user {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $other_uid = 5432;
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    sftp_userowner_setstat_owner($self, $setup, $test_file, $other_user,
+      $other_uid, $file_gid, $root_login, $root_revoke);
+
+    my $owning_uid = (stat($test_file))[4];
+    $self->assert($other_uid == $owning_uid,
+      test_msg("Expected UID $other_uid, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_sftp_rootrevoke_off_root_user_userowner_config_setstat_file_group_owner_other_user {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $other_uid = 5432;
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    sftp_userowner_setstat_owner($self, $setup, $test_file, $other_user,
+      $other_uid, $file_gid, $root_login, $root_revoke);
+
+    my $owning_uid = (stat($test_file))[4];
+    $self->assert($other_uid == $owning_uid,
+      test_msg("Expected UID $other_uid, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_sftp_rootrevoke_off_root_user_userowner_config_setstat_file_not_owner_other_user {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = 100;
+  my $file_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $other_uid = 5432;
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    sftp_userowner_setstat_owner($self, $setup, $test_file, $other_user,
+      $other_uid, $file_gid, $root_login, $root_revoke);
+
+    my $owning_uid = (stat($test_file))[4];
+    $self->assert($other_uid == $owning_uid,
+      test_msg("Expected UID $other_uid, got $owning_uid"));
   };
   if ($@) {
     $ex = $@ unless $ex;

@@ -101,6 +101,21 @@ my $TESTS = {
     test_class => [qw(forking rootprivs)],
   },
 
+  cap_rootrevoke_off_nonroot_user_userowner_config_mff_file_user_owner_other_group => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_userowner_config_mff_file_group_owner_other_group => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_nonroot_user_userowner_config_mff_file_not_owner_other_group => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
   cap_rootrevoke_off_nonroot_user_groupowner_config_file_user_owner => {
     order => ++$order,
     test_class => [qw(forking rootprivs)],
@@ -182,6 +197,21 @@ my $TESTS = {
   },
 
   cap_rootrevoke_off_root_user_userowner_config_file_not_exists => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_userowner_config_mff_file_user_owner_other_group => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_userowner_config_mff_file_group_owner_other_group => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_root_user_userowner_config_mff_file_not_owner_other_group => {
     order => ++$order,
     test_class => [qw(forking rootprivs)],
   },
@@ -413,6 +443,135 @@ sub ftp_site_chgrp {
   $self->assert_child_ok($pid);
 
   test_cleanup($setup, $ex);
+}
+
+sub ftp_userowner_mff_unix_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $setup = shift;
+  my $path = shift;
+  my $other_user = shift;
+  my $mff_gid = shift;
+  my $root_login = shift;
+  my $root_revoke = shift;
+
+  my $failure_expected = shift;
+  $failure_expected = 0 unless defined($failure_expected);
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'fileperms:20 xfer:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    RootLogin => $root_login,
+    RootRevoke => $root_revoke,
+
+    IfModules => {
+      'mod_cap.c' => {
+      },
+
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Directory $tmpdir>
+  UserOwner $other_user
+</Directory>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      eval { $client->mff("UNIX.group=$mff_gid;", $path) };
+      if ($failure_expected) {
+        unless ($@) {
+          die("MFF UNIX.group succeeded unexpectedly");
+        }
+
+        my $resp_code = $client->response_code();
+        my $resp_msg = $client->response_msg();
+
+        my $expected = 501;
+        $self->assert($expected == $resp_code,
+          test_msg("Expected response code $expected, got $resp_code"));
+
+        $expected = 'Operation not permitted';
+        $self->assert(qr/$expected/, $resp_msg,
+          test_msg("Expected response message '$expected', got '$resp_msg'"));
+
+      } else {
+        my $resp_code = $client->response_code();
+        my $resp_msg = $client->response_msg();
+
+        my $expected = 213;
+        $self->assert($expected == $resp_code,
+          test_msg("Expected response code $expected, got $resp_code"));
+      }
+
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  # Note that we do NOT do the test cleanup here; we need to leave the
+  # working directory there, for the caller to do post-session
+  # checks/assertions.
+
+  return $setup;
 }
 
 sub ftp_userowner_upload {
@@ -1577,6 +1736,159 @@ sub cap_rootrevoke_off_nonroot_user_userowner_config_file_not_exists {
   test_cleanup($setup, $ex);
 }
 
+sub cap_rootrevoke_off_nonroot_user_userowner_config_mff_file_user_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+  my $mff_gid = 5432;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    ftp_userowner_mff_unix_group($self, $setup, $test_file, $other_user,
+      $mff_gid, $root_login, $root_revoke);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($mff_gid == $owning_gid,
+      test_msg("Expected GID $mff_gid, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_nonroot_user_userowner_config_mff_file_group_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+  my $mff_gid = 5432;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    ftp_userowner_mff_unix_group($self, $setup, $test_file, $other_user,
+      $mff_gid, $root_login, $root_revoke);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($mff_gid == $owning_gid,
+      test_msg("Expected GID $mff_gid, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_nonroot_user_userowner_config_mff_file_not_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+  my $mff_gid = 5432;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = 100;
+  my $file_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'off';
+    my $root_revoke = 'off';
+
+    ftp_userowner_mff_unix_group($self, $setup, $test_file, $other_user,
+      $mff_gid, $root_login, $root_revoke);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($mff_gid == $owning_gid,
+      test_msg("Expected GID $mff_gid, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
 sub cap_rootrevoke_off_nonroot_user_groupowner_config_file_user_owner {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
@@ -2312,6 +2624,177 @@ sub cap_rootrevoke_off_root_user_userowner_config_file_not_exists {
 
     $self->assert($other_id == $owning_uid,
       test_msg("Expected UID $other_id, got $owning_uid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_root_user_userowner_config_mff_file_user_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+  my $mff_gid = 5432;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    ftp_userowner_mff_unix_group($self, $setup, $test_file, $other_user,
+      $mff_gid, $root_login, $root_revoke);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($mff_gid == $owning_gid,
+      test_msg("Expected GID $mff_gid, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_root_user_userowner_config_mff_file_group_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+  my $mff_gid = 5432;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    ftp_userowner_mff_unix_group($self, $setup, $test_file, $other_user,
+      $mff_gid, $root_login, $root_revoke);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($mff_gid == $owning_gid,
+      test_msg("Expected GID $mff_gid, got $owning_gid"));
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_rootrevoke_off_root_user_userowner_config_mff_file_not_owner_other_group {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $user = 'proftpd';
+  my $passwd = 'test';
+  my $group = 'ftpd';
+  my $uid = 0;
+  my $gid = 0;
+  my $setup = test_setup($tmpdir, 'cap', $user, $passwd, $group, $uid, $gid);
+
+  my $other_user = 'wu-ftpd';
+  my $other_id = 6789;
+  my $mff_gid = 5432;
+
+  auth_user_write($setup->{auth_user_file}, $other_user, 'FooBarBaz',
+    $other_id, $other_id, '/tmp', '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'other', $other_id, $other_user);
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $file_uid = 100;
+  my $file_gid = 100;
+
+  if ($< == 0) {
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
+    }
+  }
+
+  my $ex;
+
+  eval {
+    my $root_login = 'on';
+    my $root_revoke = 'off';
+
+    ftp_userowner_mff_unix_group($self, $setup, $test_file, $other_user,
+      $mff_gid, $root_login, $root_revoke);
+
+    my $owning_gid = (stat($test_file))[5];
+
+    $self->assert($mff_gid == $owning_gid,
+      test_msg("Expected GID $mff_gid, got $owning_gid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
