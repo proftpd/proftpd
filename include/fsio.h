@@ -294,6 +294,10 @@ int pr_fsio_futimes(pr_fh_t *, struct timeval *);
 int pr_fsio_fsync(pr_fh_t *fh);
 off_t pr_fsio_lseek(pr_fh_t *, off_t, int);
 
+int pr_fsio_trusted_chown(const char *, uid_t, gid_t);
+int pr_fsio_trusted_fchown(pr_fh_t *, uid_t, gid_t);
+int pr_fsio_trusted_lchown(const char *, uid_t, gid_t);
+
 const char *pr_fsio_realpath(pool *p, const char *path);
 
 /* Extended attribute support */

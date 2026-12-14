@@ -59,9 +59,7 @@ operation changes slightly:
   <li>
     The child <code>proftpd</code> processes, the ones that handle FTP sessions,
     drop <b>all</b> capabilities-except for <code>CAP_NET_BIND_SERVICE</code>
-    (which allows a process to bind to port less than 1024) and
-    <code>CAP_CHOWN</code> (which allows a process to change a file's
-    ownership)-<i>immediately</i> after a client has authenticated.
+    (which allows a process to bind to port less than 1024).
 
     <p>
     Additionally, switching back and forth between root privileges and the
@@ -133,14 +131,12 @@ capabilities that <code>mod_cap</code> grants.
 <p>
 By default, <code>mod_cap</code> removes all but a few capabilities
 from the session-handling process: <code>CAP_NET_BIND_SERVICE</code>, for
-binding to ports lower than 1024 (required for active data transfers), and
-<code>CAP_CHOWN</code>, for allowing a process to change a file's ownership
-to a different user.  The <code>CAP_CHOWN</code> capability is only strictly
-necessary if the <code>UserOwner</code> configuration directive is in use; if
-not being used, the <code>CAP_CHOWN</code> capability is best removed.
-Additionally, <code>CAP_AUDIT_WRITE</code> is retained if
-the <code>mod_auth_pam</code> module is present, as this capability is needed
-for some PAM modules such as <code>pam_loginuid</code>. 
+binding to ports lower than 1024 (required for active data transfers).
+The <code>CAP_CHOWN</code> capability is only strictly necessary if the
+<code>UserOwner</code> configuration directive is in use.  Additionally,
+<code>CAP_AUDIT_WRITE</code> is retained if the <code>mod_auth_pam</code>
+module is present, as this capability is needed for some PAM modules such as
+<code>pam_loginuid</code>.
 
 <p>
 To remove a capability, prefix the name with a '-'; to enable a capability,
@@ -159,7 +155,7 @@ Example:
 <pre>
   &lt;IfModule mod_cap.c&gt;
     CapabilitiesEngine on
-    CapabilitiesSet -CAP_CHOWN +CAP_DAC_READ_SEARCH +CAP_FOWNER
+    CapabilitiesSet +CAP_CHOWN +CAP_DAC_READ_SEARCH +CAP_FOWNER
   &lt;/IfModule&gt;
 </pre>
 
@@ -209,18 +205,17 @@ you will need to use a configuration such as:
 <pre>
   &lt;IfModule mod_cap.c&gt;
     # Allow root to use chown(2)
-    CapabilitiesSet -CAP_CHOWN
+    CapabilitiesSet +CAP_CHOWN
   &lt;/IfModule&gt;
 </pre>
 
 <p>
 <hr>
 <font size=2><b><i>
-&copy; Copyright 2000-2013 TJ Saunders<br>
+&copy; Copyright 2000-2026 TJ Saunders<br>
  All Rights Reserved<br>
 </i></b></font>
 
 <hr>
 </body>
 </html>
-

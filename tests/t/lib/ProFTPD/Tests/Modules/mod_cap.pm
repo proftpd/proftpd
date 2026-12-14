@@ -321,6 +321,11 @@ sub ftp_mff_unix_group {
           test_msg("Expected response message '$expected', got '$resp_msg'"));
 
       } else {
+        if ($@) {
+          die("MFF UNIX.group failed unexpectedly: " .
+            $client->response_code() .  " " . $client->response_msg());
+        }
+
         my $resp_code = $client->response_code();
         my $resp_msg = $client->response_msg();
 
@@ -411,13 +416,36 @@ sub ftp_site_chgrp {
       my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
       $client->login($setup->{user}, $setup->{passwd});
 
-      $client->site('CHGRP', $other_gid, $path);
-      my $resp_code = $client->response_code();
-      my $resp_msg = $client->response_msg();
+      eval { $client->site('CHGRP', $other_gid, $path) };
+      if ($failure_expected) {
+        unless ($@) {
+          die("SITE CHGRP succeeded unexpectedly");
+        }
 
-      my $expected = 200;
-      $self->assert($expected == $resp_code,
-        test_msg("Expected response code $expected, got $resp_code"));
+        my $resp_code = $client->response_code();
+        my $resp_msg = $client->response_msg();
+
+        my $expected = 550;
+        $self->assert($expected == $resp_code,
+          test_msg("Expected response code $expected, got $resp_code"));
+
+        $expected = 'Operation not permitted';
+        $self->assert(qr/$expected/, $resp_msg,
+          test_msg("Expected response message '$expected', got '$resp_msg'"));
+
+      } else {
+        if ($@) {
+          die("SITE CHGRP failed unexpectedly: " . $client->response_code() .
+            " " . $client->response_msg());
+        }
+
+        my $resp_code = $client->response_code();
+        my $resp_msg = $client->response_msg();
+
+        my $expected = 200;
+        $self->assert($expected == $resp_code,
+          test_msg("Expected response code $expected, got $resp_code"));
+      }
 
       $client->quit();
     };
@@ -1290,7 +1318,7 @@ sub cap_rootrevoke_off_nonroot_user_mff_file_user_owner_other_group {
   my $root_login = 'off';
   my $root_revoke = 'off';
   ftp_mff_unix_group($self, $setup, $test_file, $other_gid, $root_login,
-    $root_revoke);
+    $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_nonroot_user_mff_file_group_owner_other_group {
@@ -1321,7 +1349,7 @@ sub cap_rootrevoke_off_nonroot_user_mff_file_group_owner_other_group {
   my $root_login = 'off';
   my $root_revoke = 'off';
   ftp_mff_unix_group($self, $setup, $test_file, $other_gid, $root_login,
-    $root_revoke);
+    $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_nonroot_user_mff_file_not_owner_other_group {
@@ -1352,7 +1380,7 @@ sub cap_rootrevoke_off_nonroot_user_mff_file_not_owner_other_group {
   my $root_login = 'off';
   my $root_revoke = 'off';
   ftp_mff_unix_group($self, $setup, $test_file, $other_gid, $root_login,
-    $root_revoke);
+    $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_nonroot_user_mff_file_user_owner_own_group {
@@ -1418,7 +1446,7 @@ sub cap_rootrevoke_off_nonroot_user_mff_file_group_owner_own_group {
   my $root_login = 'off';
   my $root_revoke = 'off';
   ftp_mff_unix_group($self, $setup, $test_file, $own_gid, $root_login,
-    $root_revoke);
+    $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_nonroot_user_mff_file_not_owner_own_group {
@@ -1452,7 +1480,7 @@ sub cap_rootrevoke_off_nonroot_user_mff_file_not_owner_own_group {
   my $root_login = 'off';
   my $root_revoke = 'off';
   ftp_mff_unix_group($self, $setup, $test_file, $own_gid, $root_login,
-    $root_revoke);
+    $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_nonroot_user_site_chgrp_file_user_owner {
@@ -1479,7 +1507,7 @@ sub cap_rootrevoke_off_nonroot_user_site_chgrp_file_user_owner {
 
   my $root_login = 'off';
   my $root_revoke = 'off';
-  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_nonroot_user_site_chgrp_file_group_owner {
@@ -1508,7 +1536,7 @@ sub cap_rootrevoke_off_nonroot_user_site_chgrp_file_group_owner {
 
   my $root_login = 'off';
   my $root_revoke = 'off';
-  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_nonroot_user_site_chgrp_file_not_owner {
@@ -1537,7 +1565,7 @@ sub cap_rootrevoke_off_nonroot_user_site_chgrp_file_not_owner {
 
   my $root_login = 'off';
   my $root_revoke = 'off';
-  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_nonroot_user_userowner_config_file_user_owner {
@@ -1773,12 +1801,12 @@ sub cap_rootrevoke_off_nonroot_user_userowner_config_mff_file_user_owner_other_g
     my $root_revoke = 'off';
 
     ftp_userowner_mff_unix_group($self, $setup, $test_file, $other_user,
-      $mff_gid, $root_login, $root_revoke);
+      $mff_gid, $root_login, $root_revoke, 1);
 
     my $owning_gid = (stat($test_file))[5];
 
-    $self->assert($mff_gid == $owning_gid,
-      test_msg("Expected GID $mff_gid, got $owning_gid"));
+    $self->assert($file_gid == $owning_gid,
+      test_msg("Expected GID $file_gid, got $owning_gid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -1824,12 +1852,12 @@ sub cap_rootrevoke_off_nonroot_user_userowner_config_mff_file_group_owner_other_
     my $root_revoke = 'off';
 
     ftp_userowner_mff_unix_group($self, $setup, $test_file, $other_user,
-      $mff_gid, $root_login, $root_revoke);
+      $mff_gid, $root_login, $root_revoke, 1);
 
     my $owning_gid = (stat($test_file))[5];
 
-    $self->assert($mff_gid == $owning_gid,
-      test_msg("Expected GID $mff_gid, got $owning_gid"));
+    $self->assert($file_gid == $owning_gid,
+      test_msg("Expected GID $file_gid, got $owning_gid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -1875,12 +1903,12 @@ sub cap_rootrevoke_off_nonroot_user_userowner_config_mff_file_not_owner_other_gr
     my $root_revoke = 'off';
 
     ftp_userowner_mff_unix_group($self, $setup, $test_file, $other_user,
-      $mff_gid, $root_login, $root_revoke);
+      $mff_gid, $root_login, $root_revoke, 1);
 
     my $owning_gid = (stat($test_file))[5];
 
-    $self->assert($mff_gid == $owning_gid,
-      test_msg("Expected GID $mff_gid, got $owning_gid"));
+    $self->assert($file_gid == $owning_gid,
+      test_msg("Expected GID $file_gid, got $owning_gid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -2111,7 +2139,7 @@ sub cap_rootrevoke_off_root_user_mff_file_user_owner_other_group {
   my $root_login = 'on';
   my $root_revoke = 'off';
   ftp_mff_unix_group($self, $setup, $test_file, $other_gid, $root_login,
-    $root_revoke);
+    $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_root_user_mff_file_group_owner_other_group {
@@ -2148,7 +2176,7 @@ sub cap_rootrevoke_off_root_user_mff_file_group_owner_other_group {
   my $root_login = 'on';
   my $root_revoke = 'off';
   ftp_mff_unix_group($self, $setup, $test_file, $other_gid, $root_login,
-    $root_revoke);
+    $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_root_user_mff_file_not_owner_other_group {
@@ -2185,7 +2213,7 @@ sub cap_rootrevoke_off_root_user_mff_file_not_owner_other_group {
   my $root_login = 'on';
   my $root_revoke = 'off';
   ftp_mff_unix_group($self, $setup, $test_file, $other_gid, $root_login,
-    $root_revoke);
+    $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_root_user_mff_file_user_owner_own_group {
@@ -2265,7 +2293,7 @@ sub cap_rootrevoke_off_root_user_mff_file_group_owner_own_group {
   my $root_login = 'on';
   my $root_revoke = 'off';
   ftp_mff_unix_group($self, $setup, $test_file, $own_gid, $root_login,
-    $root_revoke);
+    $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_root_user_mff_file_not_owner_own_group {
@@ -2305,7 +2333,7 @@ sub cap_rootrevoke_off_root_user_mff_file_not_owner_own_group {
   my $root_login = 'on';
   my $root_revoke = 'off';
   ftp_mff_unix_group($self, $setup, $test_file, $own_gid, $root_login,
-    $root_revoke);
+    $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_root_user_site_chgrp_file_user_owner {
@@ -2338,7 +2366,7 @@ sub cap_rootrevoke_off_root_user_site_chgrp_file_user_owner {
 
   my $root_login = 'on';
   my $root_revoke = 'off';
-  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_root_user_site_chgrp_file_group_owner {
@@ -2373,7 +2401,7 @@ sub cap_rootrevoke_off_root_user_site_chgrp_file_group_owner {
 
   my $root_login = 'on';
   my $root_revoke = 'off';
-  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_root_user_site_chgrp_file_not_owner {
@@ -2408,7 +2436,7 @@ sub cap_rootrevoke_off_root_user_site_chgrp_file_not_owner {
 
   my $root_login = 'on';
   my $root_revoke = 'off';
-  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke);
+  ftp_site_chgrp($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_rootrevoke_off_root_user_userowner_config_file_user_owner {

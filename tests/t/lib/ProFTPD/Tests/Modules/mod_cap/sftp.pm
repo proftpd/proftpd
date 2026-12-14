@@ -371,21 +371,33 @@ sub sftp_setstat_owner {
         uid => $other_uid,
         gid => $other_gid
       );
-      unless ($res) {
-        my ($err_code, $err_name) = $sftp->error();
-        die("Can't setstat $path: [$err_name] ($err_code)");
-      }
+      if ($failure_expected) {
+        if ($res) {
+          die("SETSTAT succeeded unexpectedly");
+        }
 
-      my $attrs = $sftp->stat($path);
-      unless ($attrs) {
         my ($err_code, $err_name) = $sftp->error();
-        die("Can't stat $path: [$err_name] ($err_code)");
-      }
+        my $expected = 'SSH_FX_PERMISSION_DENIED';
+        $self->assert($expected eq $err_name,
+          test_msg("Expected error '$expected', got '$err_name'"));
 
-      $self->assert($attrs->{uid} == $other_uid,
-        test_msg("Expected UID $other_uid, got $attrs->{uid}"));
-      $self->assert($attrs->{gid} == $other_gid,
-        test_msg("Expected GID $other_gid, got $attrs->{gid}"));
+      } else {
+        unless ($res) {
+          my ($err_code, $err_name) = $sftp->error();
+          die("Can't setstat $path: [$err_name] ($err_code)");
+        }
+
+        my $attrs = $sftp->stat($path);
+        unless ($attrs) {
+          my ($err_code, $err_name) = $sftp->error();
+          die("Can't stat $path: [$err_name] ($err_code)");
+        }
+
+        $self->assert($attrs->{uid} == $other_uid,
+          test_msg("Expected UID $other_uid, got $attrs->{uid}"));
+        $self->assert($attrs->{gid} == $other_gid,
+          test_msg("Expected GID $other_gid, got $attrs->{gid}"));
+      }
 
       $sftp = undef;
       $ssh2->disconnect();
@@ -510,19 +522,31 @@ sub sftp_fsetstat {
       }
 
       my $res = $fh->setstat(gid => $other_gid);
-      unless ($res) {
-        my ($err_code, $err_name) = $sftp->error();
-        die("Can't fsetstat $path: [$err_name] ($err_code)");
-      }
+      if ($failure_expected) {
+        if ($res) {
+          die("SETSTAT succeeded unexpectedly");
+        }
 
-      my $attrs = $sftp->stat($path);
-      unless ($attrs) {
         my ($err_code, $err_name) = $sftp->error();
-        die("Can't stat $path: [$err_name] ($err_code)");
-      }
+        my $expected = 'SSH_FX_PERMISSION_DENIED';
+        $self->assert($expected eq $err_name,
+          test_msg("Expected error '$expected', got '$err_name'"));
 
-      $self->assert($attrs->{gid} == $other_gid,
-        test_msg("Expected GID $other_gid, got $attrs->{gid}"));
+      } else {
+        unless ($res) {
+          my ($err_code, $err_name) = $sftp->error();
+          die("Can't fsetstat $path: [$err_name] ($err_code)");
+        }
+
+        my $attrs = $sftp->stat($path);
+        unless ($attrs) {
+          my ($err_code, $err_name) = $sftp->error();
+          die("Can't stat $path: [$err_name] ($err_code)");
+        }
+
+        $self->assert($attrs->{gid} == $other_gid,
+          test_msg("Expected GID $other_gid, got $attrs->{gid}"));
+      }
 
       $fh = undef;
       $sftp = undef;
@@ -1187,7 +1211,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner_other_user {
   my $root_login = 'off';
   my $root_revoke = 'off';
   sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner_other_user {
@@ -1218,7 +1242,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner_other_user {
   my $root_login = 'off';
   my $root_revoke = 'off';
   sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_other_user {
@@ -1249,7 +1273,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_other_user {
   my $root_login = 'off';
   my $root_revoke = 'off';
   sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner_other_group {
@@ -1278,7 +1302,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner_other_group {
   my $root_login = 'off';
   my $root_revoke = 'off';
   sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner_other_group {
@@ -1309,7 +1333,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner_other_group {
   my $root_login = 'off';
   my $root_revoke = 'off';
   sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_other_group {
@@ -1340,7 +1364,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_other_group {
   my $root_login = 'off';
   my $root_revoke = 'off';
   sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_user_owner_own_group {
@@ -1406,7 +1430,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_group_owner_own_group {
   my $root_login = 'off';
   my $root_revoke = 'off';
   sftp_setstat_owner($self, $setup, $test_file, $file_uid, $own_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_own_group {
@@ -1440,7 +1464,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_setstat_file_not_owner_own_group {
   my $root_login = 'off';
   my $root_revoke = 'off';
   sftp_setstat_owner($self, $setup, $test_file, $file_uid, $own_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_fsetstat_file_user_owner {
@@ -1467,7 +1491,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_fsetstat_file_user_owner {
 
   my $root_login = 'off';
   my $root_revoke = 'off';
-  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke);
+  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_fsetstat_file_group_owner {
@@ -1496,7 +1520,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_fsetstat_file_group_owner {
 
   my $root_login = 'off';
   my $root_revoke = 'off';
-  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke);
+  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_fsetstat_file_not_owner {
@@ -1525,7 +1549,7 @@ sub cap_sftp_rootrevoke_off_nonroot_user_fsetstat_file_not_owner {
 
   my $root_login = 'off';
   my $root_revoke = 'off';
-  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke);
+  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_file_user_owner {
@@ -1583,8 +1607,9 @@ sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_file_user_owner {
           print STDERR "# $line\n";
         }
 
-        # We expect to see this because RootRevoke is off.
-        if ($line =~ /root chmod\(.*? failed: Operation not permitted/) {
+        # We expect to see this, even though RootRevoke is off, because
+        # the logged-in user is the file owner.
+        if ($line =~ /root chown\(.*? successful/) {
           $ok = 1;
           last;
         }
@@ -1752,8 +1777,9 @@ sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_file_not_exists {
           print STDERR "# $line\n";
         }
 
-        # We expect to see this because RootRevoke is off.
-        if ($line =~ /root chmod\(.*? failed: Operation not permitted/) {
+        # We expect to see this because, even though RootRevoke is off,
+        # mod_cap is retaining CAP_CHOWN due to the UserOwner config.
+        if ($line =~ /root chown\(.*? successful/) {
           $ok = 1;
           last;
         }
@@ -1810,11 +1836,11 @@ sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_setstat_file_user_owne
     my $root_revoke = 'off';
 
     sftp_userowner_setstat_owner($self, $setup, $test_file, $other_user,
-      $other_uid, $file_gid, $root_login, $root_revoke);
+      $other_uid, $file_gid, $root_login, $root_revoke, 1);
 
     my $owning_uid = (stat($test_file))[4];
-    $self->assert($other_uid == $owning_uid,
-      test_msg("Expected UID $other_uid, got $owning_uid"));
+    $self->assert($file_uid == $owning_uid,
+      test_msg("Expected UID $file_uid, got $owning_uid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -1860,11 +1886,11 @@ sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_setstat_file_group_own
     my $root_revoke = 'off';
 
     sftp_userowner_setstat_owner($self, $setup, $test_file, $other_user,
-      $other_uid, $file_gid, $root_login, $root_revoke);
+      $other_uid, $file_gid, $root_login, $root_revoke, 1);
 
     my $owning_uid = (stat($test_file))[4];
-    $self->assert($other_uid == $owning_uid,
-      test_msg("Expected UID $other_uid, got $owning_uid"));
+    $self->assert($file_uid == $owning_uid,
+      test_msg("Expected UID $file_uid, got $owning_uid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -1910,11 +1936,11 @@ sub cap_sftp_rootrevoke_off_nonroot_user_userowner_config_setstat_file_not_owner
     my $root_revoke = 'off';
 
     sftp_userowner_setstat_owner($self, $setup, $test_file, $other_user,
-      $other_uid, $file_gid, $root_login, $root_revoke);
+      $other_uid, $file_gid, $root_login, $root_revoke, 1);
 
     my $owning_uid = (stat($test_file))[4];
-    $self->assert($other_uid == $owning_uid,
-      test_msg("Expected UID $other_uid, got $owning_uid"));
+    $self->assert($file_uid == $owning_uid,
+      test_msg("Expected UID $file_uid, got $owning_uid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -2191,8 +2217,11 @@ sub cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner_other_user {
   my $other_uid = 9876;
   my $root_login = 'on';
   my $root_revoke = 'off';
+
+  # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+  # not added by default by mod_cap.
   sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner_other_user {
@@ -2228,8 +2257,11 @@ sub cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner_other_user {
   my $other_uid = 9876;
   my $root_login = 'on';
   my $root_revoke = 'off';
+
+  # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+  # not added by default by mod_cap.
   sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_other_user {
@@ -2265,8 +2297,11 @@ sub cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_other_user {
   my $other_uid = 9876;
   my $root_login = 'on';
   my $root_revoke = 'off';
+
+  # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+  # not added by default by mod_cap.
   sftp_setstat_owner($self, $setup, $test_file, $other_uid, $file_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner_other_group {
@@ -2300,8 +2335,11 @@ sub cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner_other_group {
   my $other_gid = 9876;
   my $root_login = 'on';
   my $root_revoke = 'off';
+
+  # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+  # not added by default by mod_cap.
   sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner_other_group {
@@ -2337,8 +2375,11 @@ sub cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner_other_group {
   my $other_gid = 9876;
   my $root_login = 'on';
   my $root_revoke = 'off';
+
+  # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+  # not added by default by mod_cap.
   sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_other_group {
@@ -2374,8 +2415,11 @@ sub cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_other_group {
   my $other_gid = 9876;
   my $root_login = 'on';
   my $root_revoke = 'off';
+
+  # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+  # not added by default by mod_cap.
   sftp_setstat_owner($self, $setup, $test_file, $file_uid, $other_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_setstat_file_user_owner_own_group {
@@ -2452,8 +2496,11 @@ sub cap_sftp_rootrevoke_off_root_user_setstat_file_group_owner_own_group {
 
   my $root_login = 'on';
   my $root_revoke = 'off';
+
+  # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+  # not added by default by mod_cap.
   sftp_setstat_owner($self, $setup, $test_file, $file_uid, $own_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_own_group {
@@ -2492,8 +2539,11 @@ sub cap_sftp_rootrevoke_off_root_user_setstat_file_not_owner_own_group {
 
   my $root_login = 'on';
   my $root_revoke = 'off';
+
+  # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+  # not added by default by mod_cap.
   sftp_setstat_owner($self, $setup, $test_file, $file_uid, $own_gid,
-    $root_login, $root_revoke);
+    $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_fsetstat_file_user_owner {
@@ -2526,7 +2576,10 @@ sub cap_sftp_rootrevoke_off_root_user_fsetstat_file_user_owner {
 
   my $root_login = 'on';
   my $root_revoke = 'off';
-  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke);
+
+  # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+  # not added by default by mod_cap.
+  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_fsetstat_file_group_owner {
@@ -2550,18 +2603,21 @@ sub cap_sftp_rootrevoke_off_root_user_fsetstat_file_group_owner {
 
   # This GID matches what setup uses, resulting in a file owned by the GID of
   # the logged-in user.
-  my $uid = 100;
-  my $gid = $setup->{gid};
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
   my $root_login = 'on';
   my $root_revoke = 'off';
-  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke);
+
+  # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+  # not added by default by mod_cap.
+  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_fsetstat_file_not_owner {
@@ -2585,18 +2641,21 @@ sub cap_sftp_rootrevoke_off_root_user_fsetstat_file_not_owner {
 
   # These IDs do not match what setup uses, resulting in a file owned by
   # UID/GIDs other than that of the logged-in user.
-  my $uid = 100;
-  my $gid = 100;
+  my $file_uid = 100;
+  my $file_gid = 100;
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
   my $root_login = 'on';
   my $root_revoke = 'off';
-  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke);
+
+  # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+  # not added by default by mod_cap.
+  sftp_fsetstat($self, $setup, $test_file, $root_login, $root_revoke, 1);
 }
 
 sub cap_sftp_rootrevoke_off_root_user_userowner_config_file_user_owner {
@@ -2625,12 +2684,12 @@ sub cap_sftp_rootrevoke_off_root_user_userowner_config_file_user_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $uid = $setup->{uid};
-  my $gid = $setup->{gid};
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -2660,8 +2719,9 @@ sub cap_sftp_rootrevoke_off_root_user_userowner_config_file_user_owner {
           print STDERR "# $line\n";
         }
 
-        # We expect to see this because RootRevoke is off.
-        if ($line =~ /root chmod\(.*? failed: Operation not permitted/) {
+        # We expect to see this because, even though RootRevoke is off,
+        # the logged-in user is the file owner.
+        if ($line =~ /root chown\(.*? successful/) {
           $ok = 1;
           last;
         }
@@ -2707,19 +2767,20 @@ sub cap_sftp_rootrevoke_off_root_user_userowner_config_file_group_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $orig_uid = 100;
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($orig_uid, $setup->{gid}, $test_file)) {
-      die("Can't set owner of $test_file to $orig_uid/$setup->{gid}: $!");
+    unless (chmod(0664, $test_file)) {
+      die("Can't set perms on $test_file: $!");
+    }
+
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
   my $ex;
-
-  # Interestingly, in this situation we do NOT see the UserOwner's UID here,
-  # and the upload fails with "Permission denied", because the logged-in user
-  # cannot open the file.
 
   eval {
     my $root_login = 'on';
@@ -2728,12 +2789,15 @@ sub cap_sftp_rootrevoke_off_root_user_userowner_config_file_group_owner {
     # We have an existing file, thus need AllowOverwrite on.
     my $allow_overwrite = 'on';
 
+    # Even with "RootRevoke off", we expect this to fail because CAP_CHOWN is
+    # not added by default by mod_cap.
+
     sftp_userowner_upload($self, $setup, $test_file, $other_user,
       $root_login, $root_revoke, $allow_overwrite, 1);
 
     my $owning_uid = (stat($test_file))[4];
-    $self->assert($orig_uid == $owning_uid,
-      test_msg("Expected UID $orig_uid, got $owning_uid"));
+    $self->assert($other_id == $owning_uid,
+      test_msg("Expected UID $other_id, got $owning_uid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -2768,12 +2832,16 @@ sub cap_sftp_rootrevoke_off_root_user_userowner_config_file_not_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $orig_uid = 100;
-  my $orig_gid = 100;
+  my $file_uid = 100;
+  my $file_gid = 100;
 
   if ($< == 0) {
-    unless (chown($orig_uid, $orig_gid, $test_file)) {
-      die("Can't set owner of $test_file to $orig_uid/$orig_gid: $!");
+    unless (chmod(0640, $test_file)) {
+      die("Can't set perms on $test_file: $!");
+    }
+
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -2789,9 +2857,12 @@ sub cap_sftp_rootrevoke_off_root_user_userowner_config_file_not_owner {
     sftp_userowner_upload($self, $setup, $test_file, $other_user,
       $root_login, $root_revoke, $allow_overwrite, 1);
 
+    # If we don't have permission to even open(2) the file, then the
+    # UserOwner configuration will not trigger, hence no ownership change
+    # of the existing file.
     my $owning_uid = (stat($test_file))[4];
-    $self->assert($orig_uid == $owning_uid,
-      test_msg("Expected UID $orig_uid, got $owning_uid"));
+    $self->assert($file_uid == $owning_uid,
+      test_msg("Expected UID $file_uid, got $owning_uid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -2846,8 +2917,9 @@ sub cap_sftp_rootrevoke_off_root_user_userowner_config_file_not_exists {
           print STDERR "# $line\n";
         }
 
-        # We expect to see this because RootRevoke is off.
-        if ($line =~ /root chmod\(.*? failed: Operation not permitted/) {
+        # We expect to see this because, even though RootRevoke is off,
+        # mod_cap retains CAP_CHOWN for the UserOwner configuration.
+        if ($line =~ /root chown\(.*? successful/) {
           $ok = 1;
           last;
         }
@@ -3115,12 +3187,12 @@ sub cap_sftp_rootrevoke_off_root_user_groupowner_config_file_user_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $uid = $setup->{uid};
-  my $gid = $setup->{gid};
+  my $file_uid = $setup->{uid};
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -3195,12 +3267,16 @@ sub cap_sftp_rootrevoke_off_root_user_groupowner_config_file_group_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $uid = 100;
-  my $gid = $setup->{gid};
+  my $file_uid = 100;
+  my $file_gid = $setup->{gid};
 
   if ($< == 0) {
-    unless (chown($uid, $gid, $test_file)) {
-      die("Can't set owner of $test_file to $uid/$gid: $!");
+    unless (chmod(0660, $test_file)) {
+      die("Can't set perms on $test_file: $!");
+    }
+
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -3221,8 +3297,8 @@ sub cap_sftp_rootrevoke_off_root_user_groupowner_config_file_group_owner {
       $root_login, $root_revoke, $allow_overwrite, 1);
 
     my $owning_gid = (stat($test_file))[5];
-    $self->assert($setup->{gid} == $owning_gid,
-      test_msg("Expected GID $setup->{gid}, got $owning_gid"));
+    $self->assert($other_gid == $owning_gid,
+      test_msg("Expected GID $other_gid, got $owning_gid"));
   };
   if ($@) {
     $ex = $@ unless $ex;
@@ -3255,12 +3331,16 @@ sub cap_sftp_rootrevoke_off_root_user_groupowner_config_file_not_owner {
     die("Can't open $test_file: $!");
   }
 
-  my $orig_uid = 100;
-  my $orig_gid = 100;
+  my $file_uid = 100;
+  my $file_gid = 100;
 
   if ($< == 0) {
-    unless (chown($orig_uid, $orig_gid, $test_file)) {
-      die("Can't set owner of $test_file to $orig_uid/$orig_gid: $!");
+    unless (chmod(0640, $test_file)) {
+      die("Can't set perms on $test_file: $!");
+    }
+
+    unless (chown($file_uid, $file_gid, $test_file)) {
+      die("Can't set owner of $test_file to $file_uid/$file_gid: $!");
     }
   }
 
@@ -3273,12 +3353,15 @@ sub cap_sftp_rootrevoke_off_root_user_groupowner_config_file_not_owner {
     # We have an existing file, thus need AllowOverwrite on.
     my $allow_overwrite = 'on';
 
+    # If we don't have permission to even open(2) the file, then the
+    # GroupOwner configuration will not trigger, hence no ownership change
+    # of the existing file.
     sftp_groupowner_upload($self, $setup, $test_file, $other_group,
       $root_login, $root_revoke, $allow_overwrite, 1);
 
     my $owning_gid = (stat($test_file))[5];
-    $self->assert($orig_gid == $owning_gid,
-      test_msg("Expected GID $orig_gid, got $owning_gid"));
+    $self->assert($file_gid == $owning_gid,
+      test_msg("Expected GID $file_gid, got $owning_gid"));
   };
   if ($@) {
     $ex = $@ unless $ex;

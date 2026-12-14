@@ -13,6 +13,8 @@ ChangeLog files.
 
   + Implement support for the "ssh-mldsa87-p384" SSH host key algorithm.
 
+  + Remove the CAP_CHOWN capability from mod_cap default capabilities.
+
   + DirFakeUser/DirFakeGroup directives with optional names in .ftpaccess
     files have those names silently overridden, to prevent information
     disclosure.  For similar concerns, the GroupOwner and StoreUniquePrefix

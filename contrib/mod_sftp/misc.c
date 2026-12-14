@@ -38,7 +38,7 @@ int sftp_misc_chown_file(pool *p, pr_fh_t *fh) {
    */
   if (session.fsuid != (uid_t) -1) {
     PRIVS_ROOT
-    res = pr_fsio_fchown(fh, session.fsuid, session.fsgid);
+    res = pr_fsio_trusted_fchown(fh, session.fsuid, session.fsgid);
     xerrno = errno;
     PRIVS_RELINQUISH
 
@@ -108,7 +108,7 @@ int sftp_misc_chown_file(pool *p, pr_fh_t *fh) {
       PRIVS_ROOT
     }
 
-    res = pr_fsio_fchown(fh, (uid_t) -1, session.fsgid);
+    res = pr_fsio_trusted_fchown(fh, (uid_t) -1, session.fsgid);
     xerrno = errno;
 
     if (use_root_privs) {

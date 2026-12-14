@@ -25,8 +25,7 @@
  * Linux is supported) to severely limit the process's access. After user
  * authentication, this module _completely_ gives up root privileges, except
  * for the bare minimum functionality that is required. VERY highly
- * recommended for security-consious admins. See README.capabilities for more
- * information.
+ * recommended for security-consious admins.
  *
  * ----- DO NOT MODIFY THE LINES BELOW -----
  * $Libraries: -lcap$
@@ -60,7 +59,7 @@
 # include <sys/prctl.h>
 #endif
 
-#define MOD_CAP_VERSION		"mod_cap/1.1"
+#define MOD_CAP_VERSION		"mod_cap/1.2"
 
 static cap_t capabilities = 0;
 static unsigned char have_capabilities = FALSE;
@@ -74,8 +73,8 @@ static unsigned char use_capabilities = TRUE;
 #define CAP_USE_FOWNER		0x0020
 #define CAP_USE_FSETID		0x0040
 
-/* CAP_CHOWN and CAP_SETUID are enabled by default. */
-static unsigned int cap_flags = (CAP_USE_CHOWN|CAP_USE_SETUID);
+/* CAP_SETUID is enabled by default. */
+static unsigned int cap_flags = CAP_USE_SETUID;
 
 module cap_module;
 
@@ -287,21 +286,28 @@ MODRET set_capengine(cmd_rec *cmd) {
  * so we can "tweak" our root access down to almost nothing.
  */
 MODRET cap_post_pass(cmd_rec *cmd) {
-  int cap_root_revoke = TRUE, res;
+  int cap_root_revoke = TRUE, need_cap_chown = FALSE, res;
   config_rec *c;
-  unsigned char *cap_engine = NULL;
+  unsigned char *cap_engine = NULL, *authenticated = NULL;
   uid_t dst_uid = PR_ROOT_UID;
 
-  if (!use_capabilities)
+  /* Was there a preceding USER command? Was the client successfully
+   * authenticated?
+   */
+  authenticated = get_param_ptr(cmd->server->conf, "authenticated", FALSE);
+  if (authenticated == NULL ||
+      *authenticated == FALSE) {
     return PR_DECLINED(cmd);
+  }
 
   /* Check to see if we have been disabled via e.g. mod_ifsession. */
   cap_engine = get_param_ptr(main_server->conf, "CapabilitiesEngine", FALSE);
   if (cap_engine != NULL) {
     use_capabilities = *cap_engine;
-    if (use_capabilities == FALSE) {
-      return PR_DECLINED(cmd);
-    }
+  }
+
+  if (use_capabilities == FALSE) {
+    return PR_DECLINED(cmd);
   }
 
   /* Check for which specific capabilities to include/exclude. */
@@ -309,9 +315,9 @@ MODRET cap_post_pass(cmd_rec *cmd) {
   if (c != NULL) {
     cap_flags = *((unsigned int *) c->argv[0]);
 
-    if (!(cap_flags & CAP_USE_CHOWN)) {
+    if (cap_flags & CAP_USE_CHOWN) {
       pr_log_debug(DEBUG3, MOD_CAP_VERSION
-        ": removing CAP_CHOWN capability");
+        ": adding CAP_CHOWN capability");
     }
 
     if (cap_flags & CAP_USE_DAC_OVERRIDE) {
@@ -338,6 +344,28 @@ MODRET cap_post_pass(cmd_rec *cmd) {
       pr_log_debug(DEBUG3, MOD_CAP_VERSION
         ": removing CAP_SETUID capability");
     }
+  }
+
+  /* Do recursive looks for any UserOwner/GroupOwner directives; honoring those
+   * configurations requires keeping the CAP_CHOWN capability.
+   */
+  c = find_config(main_server->conf, CONF_PARAM, "UserOwner", TRUE);
+  if (c != NULL) {
+    need_cap_chown = TRUE;
+  }
+
+  if (need_cap_chown == FALSE) {
+    c = find_config(main_server->conf, CONF_PARAM, "GroupOwner", TRUE);
+    if (c != NULL) {
+      need_cap_chown = TRUE;
+    }
+  }
+
+  if (need_cap_chown == TRUE &&
+      !(cap_flags & CAP_USE_CHOWN)) {
+    pr_log_debug(DEBUG9, MOD_CAP_VERSION ": retaining CAP_CHOWN capability "
+      "per UserOwner/GroupOwner configuration");
+    cap_flags |= CAP_USE_CHOWN;
   }
 
   pr_signals_block();
@@ -370,10 +398,10 @@ MODRET cap_post_pass(cmd_rec *cmd) {
   }
 #endif /* PR_DEVEL_COREDUMP */
 
-  /* The only capability we need is CAP_NET_BIND_SERVICE (bind
-   * ports < 1024).  Everything else can be discarded.  We set this
-   * in CAP_PERMITTED set only, as when we switch away from root
-   * we lose CAP_EFFECTIVE anyhow, and must reset it.
+  /* The only capability we need is CAP_NET_BIND_SERVICE (bind ports < 1024).
+   * Everything else can be discarded.  We set this in CAP_PERMITTED set only,
+   * as when we switch away from root we lose CAP_EFFECTIVE anyhow, and must
+   * reset it.
    */
 
   res = lp_init_cap();
@@ -381,7 +409,6 @@ MODRET cap_post_pass(cmd_rec *cmd) {
     res = lp_add_cap(CAP_NET_BIND_SERVICE, CAP_PERMITTED);
   }
 
-  /* Add the CAP_CHOWN capability, unless explicitly configured not to. */
   if (res != -1 &&
       (cap_flags & CAP_USE_CHOWN)) {
     res = lp_add_cap(CAP_CHOWN, CAP_PERMITTED);
@@ -405,29 +432,30 @@ MODRET cap_post_pass(cmd_rec *cmd) {
     }
   }
 
-#ifdef CAP_AUDIT_WRITE
+#if defined(CAP_AUDIT_WRITE)
   if (res != -1 &&
       (cap_flags & CAP_USE_AUDIT_WRITE)) {
     res = lp_add_cap(CAP_AUDIT_WRITE, CAP_PERMITTED);
   }
-#endif
+#endif /* CAP_AUDIT_WRITE */
 
   if (res != -1 &&
       (cap_flags & CAP_USE_FOWNER)) {
     res = lp_add_cap(CAP_FOWNER, CAP_PERMITTED);
   }
 
-#ifdef CAP_FSETID
+#if defined(CAP_FSETID)
   if (res != -1 &&
       (cap_flags & CAP_USE_FSETID)) {
     res = lp_add_cap(CAP_FSETID, CAP_PERMITTED);
   }
-#endif
+#endif /* CAP_FSETID */
 
-  if (res != -1)
+  if (res != -1) {
     res = lp_set_cap();
+  }
 
-#ifdef PR_SET_KEEPCAPS
+#if defined(PR_SET_KEEPCAPS)
   /* Make sure that when we switch our IDs, we still keep the capabilities
    * we've set.
    */
@@ -479,7 +507,6 @@ MODRET cap_post_pass(cmd_rec *cmd) {
     res = lp_add_cap(CAP_NET_BIND_SERVICE, CAP_EFFECTIVE);
   }
 
-  /* Add the CAP_CHOWN capability, unless explicitly configured not to. */
   if (res != -1 &&
       (cap_flags & CAP_USE_CHOWN)) {
     res = lp_add_cap(CAP_CHOWN, CAP_EFFECTIVE);
@@ -495,35 +522,36 @@ MODRET cap_post_pass(cmd_rec *cmd) {
     res = lp_add_cap(CAP_DAC_READ_SEARCH, CAP_EFFECTIVE);
   }
 
-  if (res != -1
-      && (cap_flags & CAP_USE_SETUID)) {
+  if (res != -1 &&
+      (cap_flags & CAP_USE_SETUID)) {
     res = lp_add_cap(CAP_SETUID, CAP_EFFECTIVE);
     if (res != -1) {
       res = lp_add_cap(CAP_SETGID, CAP_EFFECTIVE);
     }
   }
 
-#ifdef CAP_AUDIT_WRITE
+#if defined(CAP_AUDIT_WRITE)
   if (res != -1 &&
       (cap_flags & CAP_USE_AUDIT_WRITE)) {
     res = lp_add_cap(CAP_AUDIT_WRITE, CAP_EFFECTIVE);
   }
-#endif
+#endif /* CAP_AUDIT_WRITE */
 
   if (res != -1 &&
       (cap_flags & CAP_USE_FOWNER)) {
     res = lp_add_cap(CAP_FOWNER, CAP_EFFECTIVE);
   }
 
-#ifdef CAP_FSETID
+#if defined(CAP_FSETID)
   if (res != -1 &&
       (cap_flags & CAP_USE_FSETID)) {
     res = lp_add_cap(CAP_FSETID, CAP_EFFECTIVE);
   }
-#endif
+#endif /* CAP_FSETID */
 
-  if (res != -1)
+  if (res != -1) {
     res = lp_set_cap();
+  }
 
   lp_free_cap();
 
@@ -571,11 +599,11 @@ static int cap_sess_init(void) {
   /* Check to see if the lowering of capabilities has been disabled in the
    * configuration file.
    */
-  if (use_capabilities) {
+  if (use_capabilities == TRUE) {
     unsigned char *cap_engine;
 
     cap_engine = get_param_ptr(main_server->conf, "CapabilitiesEngine", FALSE);
-    if (cap_engine &&
+    if (cap_engine != NULL &&
         *cap_engine == FALSE) {
       pr_log_debug(DEBUG3, MOD_CAP_VERSION
         ": lowering of capabilities disabled");
@@ -583,7 +611,7 @@ static int cap_sess_init(void) {
     }
   }
 
-  if (use_capabilities) {
+  if (use_capabilities == TRUE) {
     int use_setuid = FALSE;
 
     /* We need to check for things which want to revoke root privs altogether:
@@ -596,7 +624,7 @@ static int cap_sess_init(void) {
       config_rec *c;
 
       c = find_config(main_server->conf, CONF_PARAM, "SFTPEngine", FALSE);
-      if (c &&
+      if (c != NULL &&
           *((int *) c->argv[0]) == TRUE) {
         use_setuid = TRUE;
       }
@@ -607,7 +635,7 @@ static int cap_sess_init(void) {
       config_rec *c;
 
       c = find_config(main_server->conf, CONF_PARAM, "ExecEngine", FALSE);
-      if (c &&
+      if (c != NULL &&
           *((unsigned char *) c->argv[0]) == TRUE) {
         use_setuid = TRUE;
       }
@@ -617,25 +645,25 @@ static int cap_sess_init(void) {
       config_rec *c;
 
       c = find_config(main_server->conf, CONF_PARAM, "RootRevoke", FALSE);
-      if (c &&
+      if (c != NULL &&
           *((unsigned char *) c->argv[0]) == TRUE) {
         use_setuid = TRUE;
       }
     }
 
-    if (use_setuid) {
+    if (use_setuid == TRUE) {
       cap_flags |= CAP_USE_SETUID;
       pr_log_debug(DEBUG3, MOD_CAP_VERSION
         ": adding CAP_SETUID and CAP_SETGID capabilities");
     }
 
-#ifdef CAP_AUDIT_WRITE
+#if defined(CAP_AUDIT_WRITE)
     if (pr_module_exists("mod_auth_pam.c")) {
       cap_flags |= CAP_USE_AUDIT_WRITE;
       pr_log_debug(DEBUG3, MOD_CAP_VERSION
         ": adding CAP_AUDIT_WRITE capability");
     }
-#endif
+#endif /* CAP_AUDIT_WRITE */
   }
 
   return 0;
@@ -664,7 +692,6 @@ static int cap_module_init(void) {
 
   return 0;
 }
-
 
 /* Module API tables
  */
