@@ -737,6 +737,14 @@ static int setup_env(pool *p, const char *user) {
   session.groups = copy_array_str(session.pool, session.groups);
 
   pr_resolve_fs_map();
+
+  /* Last, but not least, make sure we set the "authenticated" record
+   * expected by many modules.
+   */
+  c = add_config_param_set(&main_server->conf, "authenticated", 1, NULL);
+  c->argv[0] = pcalloc(c->pool, sizeof(unsigned char));
+  *((unsigned char *) c->argv[0]) = TRUE;
+
   return 0;
 }
 
