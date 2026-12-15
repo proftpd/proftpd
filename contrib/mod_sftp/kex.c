@@ -2112,6 +2112,10 @@ static int setup_hostkey_algo(struct sftp_kex *kex, const char *algo) {
   } else if (strcmp(algo, "ssh-mldsa87-p384") == 0) {
     kex->use_hostkey_type = kex_used_hostkey_type = SFTP_KEY_MLDSA87_P384;
     res = 0;
+
+  } else if (strcmp(algo, "ssh-mldsa87-p384-cert") == 0) {
+    kex->use_hostkey_type = kex_used_hostkey_type = SFTP_KEY_MLDSA87_P384_CERT;
+    res = 0;
 #endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
   }
 

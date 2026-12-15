@@ -234,6 +234,11 @@ static const char *hostkey_algos[] = {
     defined(HAVE_SHA512_OPENSSL)
   "ssh-mldsa44-ed25519-cert",
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+  "ssh-mldsa87-p384-cert",
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 #if defined(HAVE_X448_OPENSSL)
   "ssh-ed448-cert",
 #endif /* HAVE_X448_OPENSSL */
@@ -1746,6 +1751,18 @@ const char *sftp_crypto_get_kexinit_hostkey_list(pool *p) {
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
       if (sftp_keys_have_mldsa44_ed25519_hostkey(&have_cert) == 0 &&
+          have_cert == TRUE) {
+        have_key = TRUE;
+      }
+
+    } else if (strcmp(algo, "ssh-mldsa87-p384-cert") == 0) {
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+      supported_algo = TRUE;
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
+
+      if (sftp_keys_have_mldsa87_p384_hostkey(&have_cert) == 0 &&
           have_cert == TRUE) {
         have_key = TRUE;
       }
