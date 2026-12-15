@@ -813,28 +813,15 @@ static void stor_chown(pool *p) {
   if (session.fsuid != (uid_t) -1 &&
       xfer_path != NULL) {
     int res, xerrno = 0;
-    pr_error_t *err = NULL;
 
     PRIVS_ROOT
-    res = pr_fsio_lchown_with_error(p, xfer_path, session.fsuid, session.fsgid,
-      &err);
+    res = pr_fsio_trusted_lchown(xfer_path, session.fsuid, session.fsgid);
     xerrno = errno;
     PRIVS_RELINQUISH
 
     if (res < 0) {
-      pr_error_set_where(err, &xfer_module, __FILE__, __LINE__ - 6);
-      pr_error_set_why(err, pstrcat(p, "set UserOwner of '", xfer_path,
-        "'", NULL));
-
-      if (err != NULL) {
-        pr_log_pri(PR_LOG_WARNING, "%s", pr_error_strerror(err, 0));
-        pr_error_destroy(err);
-        err = NULL;
-
-      } else {
-        pr_log_pri(PR_LOG_WARNING, "lchown(%s) as root failed: %s", xfer_path,
-          strerror(xerrno));
-      }
+      pr_log_pri(PR_LOG_WARNING, "lchown(%s) as root failed: %s", xfer_path,
+        strerror(xerrno));
 
     } else {
       if (session.fsgid != (gid_t) -1) {
@@ -854,6 +841,8 @@ static void stor_chown(pool *p) {
           strerror(errno));
 
       } else {
+        pr_error_t *err = NULL;
+
         /* The chmod happens after the chown because chown will remove
          * the S{U,G}ID bits on some files (namely, directories); the subsequent
          * chmod is used to restore those dropped bits.  This makes it
@@ -896,7 +885,6 @@ static void stor_chown(pool *p) {
              xfer_path != NULL) {
     register unsigned int i;
     int res, use_root_privs = TRUE, xerrno = 0;
-    pr_error_t *err = NULL;
 
     /* Check if session.fsgid is in session.gids.  If not, use root privs. */
     for (i = 0; i < session.gids->nelts; i++) {
@@ -912,8 +900,7 @@ static void stor_chown(pool *p) {
       PRIVS_ROOT
     }
 
-    res = pr_fsio_lchown_with_error(p, xfer_path, (uid_t) -1, session.fsgid,
-      &err);
+    res = pr_fsio_trusted_lchown(xfer_path, (uid_t) -1, session.fsgid);
     xerrno = errno;
 
     if (use_root_privs) {
@@ -921,21 +908,12 @@ static void stor_chown(pool *p) {
     }
 
     if (res < 0) {
-      pr_error_set_where(err, &xfer_module, __FILE__, __LINE__ - 9);
-      pr_error_set_why(err, pstrcat(p, "set GroupOwner of '", xfer_path, "'",
-        NULL));
-
-      if (err != NULL) {
-        pr_log_pri(PR_LOG_WARNING, "%s", pr_error_strerror(err, 0));
-        pr_error_destroy(err);
-        err = NULL;
-
-      } else {
-        pr_log_pri(PR_LOG_WARNING, "%slchown(%s) failed: %s",
-          use_root_privs ? "root " : "", xfer_path, strerror(xerrno));
-      }
+      pr_log_pri(PR_LOG_WARNING, "%slchown(%s) failed: %s",
+        use_root_privs ? "root " : "", xfer_path, strerror(xerrno));
 
     } else {
+      pr_error_t *err = NULL;
+
       pr_log_debug(DEBUG2, "%slchown(%s) to GID %s successful",
         use_root_privs ? "root " : "", xfer_path,
         pr_gid2str(p, session.fsgid));
@@ -947,7 +925,6 @@ static void stor_chown(pool *p) {
           use_root_privs ? "root " : "", strerror(errno));
 
       } else {
-
         if (use_root_privs) {
           PRIVS_ROOT
         }

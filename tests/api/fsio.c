@@ -1205,6 +1205,36 @@ START_TEST (fsio_sys_chown_chroot_guard_test) {
 }
 END_TEST
 
+START_TEST (fsio_sys_chown_trusted_test) {
+  int res;
+  uid_t uid = getuid();
+  gid_t gid = getgid();
+  pr_fh_t *fh;
+
+  res = pr_fsio_trusted_chown(NULL, uid, gid);
+  ck_assert_msg(res < 0, "Failed to handle null arguments");
+  ck_assert_msg(errno == EINVAL, "Expected EINVAL (%d), got %s (%d)", EINVAL,
+    strerror(errno), errno);
+
+  res = pr_fsio_trusted_chown(fsio_test_path, uid, gid);
+  ck_assert_msg(res < 0, "Changed ownership of '%s' unexpectedly",
+    fsio_test_path);
+  ck_assert_msg(errno == ENOENT, "Expected ENOENT (%d), got %s (%d)", ENOENT,
+    strerror(errno), errno);
+
+  fh = pr_fsio_open(fsio_test_path, O_CREAT|O_EXCL|O_WRONLY);
+  ck_assert_msg(fh != NULL, "Failed to create '%s': %s", fsio_test_path,
+    strerror(errno));
+
+  res = pr_fsio_trusted_chown(fsio_test_path, uid, gid);
+  ck_assert_msg(res == 0, "Failed to set ownership of '%s': %s", fsio_test_path,
+    strerror(errno));
+
+  (void) pr_fsio_close(fh);
+  (void) pr_fsio_unlink(fsio_test_path);
+}
+END_TEST
+
 START_TEST (fsio_sys_fchown_test) {
   int res;
   uid_t uid = getuid();
@@ -1221,6 +1251,30 @@ START_TEST (fsio_sys_fchown_test) {
     strerror(errno));
 
   res = pr_fsio_fchown(fh, uid, gid);
+  ck_assert_msg(res == 0, "Failed to set ownership of '%s': %s", fsio_test_path,
+    strerror(errno));
+
+  (void) pr_fsio_close(fh);
+  (void) pr_fsio_unlink(fsio_test_path);
+}
+END_TEST
+
+START_TEST (fsio_sys_fchown_trusted_test) {
+  int res;
+  uid_t uid = getuid();
+  gid_t gid = getgid();
+  pr_fh_t *fh;
+
+  res = pr_fsio_trusted_fchown(NULL, uid, gid);
+  ck_assert_msg(res < 0, "Failed to handle null arguments");
+  ck_assert_msg(errno == EINVAL, "Expected EINVAL (%d), got %s (%d)", EINVAL,
+    strerror(errno), errno);
+
+  fh = pr_fsio_open(fsio_test_path, O_CREAT|O_EXCL|O_WRONLY);
+  ck_assert_msg(fh != NULL, "Failed to create '%s': %s", fsio_test_path,
+    strerror(errno));
+
+  res = pr_fsio_trusted_fchown(fh, uid, gid);
   ck_assert_msg(res == 0, "Failed to set ownership of '%s': %s", fsio_test_path,
     strerror(errno));
 
@@ -1278,6 +1332,36 @@ START_TEST (fsio_sys_lchown_chroot_guard_test) {
   ck_assert_msg(res < 0, "Set ownership on /lib/foo/bar/baz unexpectedly");
   ck_assert_msg(errno == ENOENT, "Expected ENOENT (%d), got %s %d", ENOENT,
     strerror(errno), errno);
+}
+END_TEST
+
+START_TEST (fsio_sys_lchown_trusted_test) {
+  int res;
+  uid_t uid = getuid();
+  gid_t gid = getgid();
+  pr_fh_t *fh;
+
+  res = pr_fsio_trusted_lchown(NULL, uid, gid);
+  ck_assert_msg(res < 0, "Failed to handle null arguments");
+  ck_assert_msg(errno == EINVAL, "Expected EINVAL (%d), got %s (%d)", EINVAL,
+    strerror(errno), errno);
+
+  res = pr_fsio_trusted_lchown(fsio_test_path, uid, gid);
+  ck_assert_msg(res < 0, "Changed ownership of '%s' unexpectedly",
+    fsio_test_path);
+  ck_assert_msg(errno == ENOENT, "Expected ENOENT (%d), got %s (%d)", ENOENT,
+    strerror(errno), errno);
+
+  fh = pr_fsio_open(fsio_test_path, O_CREAT|O_EXCL|O_WRONLY);
+  ck_assert_msg(fh != NULL, "Failed to create '%s': %s", fsio_test_path,
+    strerror(errno));
+
+  res = pr_fsio_trusted_lchown(fsio_test_path, uid, gid);
+  ck_assert_msg(res == 0, "Failed to set ownership of '%s': %s", fsio_test_path,
+    strerror(errno));
+
+  (void) pr_fsio_close(fh);
+  (void) pr_fsio_unlink(fsio_test_path);
 }
 END_TEST
 
@@ -5762,9 +5846,12 @@ Suite *tests_get_fsio_suite(void) {
   tcase_add_test(testcase, fsio_sys_fchmod_test);
   tcase_add_test(testcase, fsio_sys_chown_test);
   tcase_add_test(testcase, fsio_sys_chown_chroot_guard_test);
+  tcase_add_test(testcase, fsio_sys_chown_trusted_test);
   tcase_add_test(testcase, fsio_sys_fchown_test);
+  tcase_add_test(testcase, fsio_sys_fchown_trusted_test);
   tcase_add_test(testcase, fsio_sys_lchown_test);
   tcase_add_test(testcase, fsio_sys_lchown_chroot_guard_test);
+  tcase_add_test(testcase, fsio_sys_lchown_trusted_test);
   tcase_add_test(testcase, fsio_sys_rename_test);
   tcase_add_test(testcase, fsio_sys_rename_chroot_guard_test);
   tcase_add_test(testcase, fsio_sys_utimes_test);

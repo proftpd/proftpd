@@ -1241,6 +1241,51 @@ static int fs_cmp(const void *a, const void *b) {
   return strcmp(fsa->fs_path, fsb->fs_path);
 }
 
+/* Implement our own application-level checking of trusted access/permissions.
+ * This allows us to impose these expectations on "untrusted" sessions that
+ * might otherwise have the capability of changing file user/group ownership
+ * unexpectedly via e.g. mod_cap capabilities.
+ */
+static int trusted_user_owner_change(void) {
+  int trusted = FALSE;
+
+  if (session.uid == PR_ROOT_UID) {
+    trusted = TRUE;
+  }
+
+  return trusted;
+}
+
+static int trusted_group_owner_change(struct stat *st, uid_t target_gid) {
+  int trusted = FALSE;
+
+  if (session.uid == PR_ROOT_UID) {
+    trusted = TRUE;
+  }
+
+  if (trusted == FALSE) {
+    if (session.uid == st->st_uid) {
+      if (target_gid == session.gid) {
+        trusted = TRUE;
+
+      } else {
+        register unsigned int i;
+        gid_t *suppl_gids;
+
+        suppl_gids = session.gids->elts;
+        for (i = 0; i < session.gids->nelts; i++) {
+          if (target_gid == suppl_gids[i]) {
+            trusted = TRUE;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  return trusted;
+}
+
 /* Statcache stuff */
 struct fs_statcache {
   xasetmember_t *next, *prev;
@@ -5804,13 +5849,36 @@ int pr_fsio_fchmod_with_error(pool *p, pr_fh_t *fh, mode_t mode,
   return res;
 }
 
-int pr_fsio_chown(const char *name, uid_t uid, gid_t gid) {
+static int fsio_chown(const char *name, uid_t uid, gid_t gid, int trusted) {
   int res;
   pr_fs_t *fs;
 
   if (name == NULL) {
     errno = EINVAL;
     return -1;
+  }
+
+  if (trusted == FALSE) {
+    if (uid != (uid_t) -1) {
+      trusted = trusted_user_owner_change();
+    }
+
+    if (trusted == FALSE) {
+      struct stat st;
+
+      pr_fs_clear_cache2(name);
+      res = pr_fsio_stat(name, &st);
+      if (res < 0) {
+        return -1;
+      }
+
+      trusted = trusted_group_owner_change(&st, gid);
+    }
+
+    if (trusted == FALSE) {
+      errno = EPERM;
+      return -1;
+    }
   }
 
   fs = lookup_file_fs(name, NULL, FSIO_FILE_CHOWN);
@@ -5833,6 +5901,14 @@ int pr_fsio_chown(const char *name, uid_t uid, gid_t gid) {
   }
 
   return res;
+}
+
+int pr_fsio_chown(const char *name, uid_t uid, gid_t gid) {
+  return fsio_chown(name, uid, gid, FALSE);
+}
+
+int pr_fsio_trusted_chown(const char *name, uid_t uid, gid_t gid) {
+  return fsio_chown(name, uid, gid, TRUE);
 }
 
 int pr_fsio_chown_with_error(pool *p, const char *path, uid_t uid, gid_t gid,
@@ -5858,13 +5934,36 @@ int pr_fsio_chown_with_error(pool *p, const char *path, uid_t uid, gid_t gid,
   return res;
 }
 
-int pr_fsio_fchown(pr_fh_t *fh, uid_t uid, gid_t gid) {
+static int fsio_fchown(pr_fh_t *fh, uid_t uid, gid_t gid, int trusted) {
   int res;
   pr_fs_t *fs;
 
   if (fh == NULL) {
     errno = EINVAL;
     return -1;
+  }
+
+  if (trusted == FALSE) {
+    if (uid != (uid_t) -1) {
+      trusted = trusted_user_owner_change();
+    }
+
+    if (trusted == FALSE) {
+      struct stat st;
+
+      pr_fs_clear_cache2(fh->fh_path);
+      res = pr_fsio_fstat(fh, &st);
+      if (res < 0) {
+        return -1;
+      }
+
+      trusted = trusted_group_owner_change(&st, gid);
+    }
+
+    if (trusted == FALSE) {
+      errno = EPERM;
+      return -1;
+    }
   }
 
   /* Find the first non-NULL custom fchown handler.  If there are none, use
@@ -5883,6 +5982,14 @@ int pr_fsio_fchown(pr_fh_t *fh, uid_t uid, gid_t gid) {
   }
 
   return res;
+}
+
+int pr_fsio_fchown(pr_fh_t *fh, uid_t uid, gid_t gid) {
+  return fsio_fchown(fh, uid, gid, FALSE);
+}
+
+int pr_fsio_trusted_fchown(pr_fh_t *fh, uid_t uid, gid_t gid) {
+  return fsio_fchown(fh, uid, gid, TRUE);
 }
 
 int pr_fsio_fchown_with_error(pool *p, pr_fh_t *fh, uid_t uid, gid_t gid,
@@ -5914,13 +6021,36 @@ int pr_fsio_fchown_with_error(pool *p, pr_fh_t *fh, uid_t uid, gid_t gid,
   return res;
 }
 
-int pr_fsio_lchown(const char *name, uid_t uid, gid_t gid) {
+static int fsio_lchown(const char *name, uid_t uid, gid_t gid, int trusted) {
   int res;
   pr_fs_t *fs;
 
   if (name == NULL) {
     errno = EINVAL;
     return -1;
+  }
+
+  if (trusted == FALSE) {
+    if (uid != (uid_t) -1) {
+      trusted = trusted_user_owner_change();
+    }
+
+    if (trusted == FALSE) {
+      struct stat st;
+
+      pr_fs_clear_cache2(name);
+      res = pr_fsio_stat(name, &st);
+      if (res < 0) {
+        return -1;
+      }
+
+      trusted = trusted_group_owner_change(&st, gid);
+    }
+
+    if (trusted == FALSE) {
+      errno = EPERM;
+      return -1;
+    }
   }
 
   fs = lookup_file_fs(name, NULL, FSIO_FILE_CHOWN);
@@ -5943,6 +6073,14 @@ int pr_fsio_lchown(const char *name, uid_t uid, gid_t gid) {
   }
 
   return res;
+}
+
+int pr_fsio_lchown(const char *name, uid_t uid, gid_t gid) {
+  return fsio_lchown(name, uid, gid, FALSE);
+}
+
+int pr_fsio_trusted_lchown(const char *name, uid_t uid, gid_t gid) {
+  return fsio_lchown(name, uid, gid, TRUE);
 }
 
 int pr_fsio_lchown_with_error(pool *p, const char *path, uid_t uid, gid_t gid,

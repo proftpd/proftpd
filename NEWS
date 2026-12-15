@@ -39,6 +39,8 @@
   when AllowOverwrite is off and corrupt the file.
 - Issue 2558 - TLS session on control connection closed abruptly without
   proper TLS shutdown due to regression.
+- Issue 2569 - Remove the CAP_CHOWN capability from mod_cap default
+  capabilities.
 
 1.3.10rc6 - Released 18-Nov-2026
 --------------------------------
