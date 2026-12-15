@@ -249,6 +249,8 @@ static int handle_mldsa44_ed25519_hostkey(pool *p,
 #if defined(HAVE_MLDSA87_OPENSSL) && \
     defined(PR_USE_OPENSSL_ECC) && \
     defined(HAVE_SHA512_OPENSSL)
+static int get_mldsa87_p384_hostkey_data(pool *p, unsigned char **buf,
+  unsigned char **ptr, uint32_t *buflen);
 static int handle_mldsa87_p384_hostkey(pool *p,
   const unsigned char *key_data, uint32_t key_datalen, const char *file_path,
   const char *agent_path);
@@ -2103,12 +2105,36 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
 #if defined(HAVE_MLDSA87_OPENSSL) && \
     defined(PR_USE_OPENSSL_ECC) && \
     defined(HAVE_SHA512_OPENSSL)
-  } else if (strcmp(pkey_type, "ssh-mldsa87-p384") == 0) {
+  } else if (strcmp(pkey_type, "ssh-mldsa87-p384") == 0 ||
+             strcmp(pkey_type, "ssh-mldsa87-p384-cert") == 0) {
     unsigned char *public_key = NULL;
     uint32_t public_keylen = 0;
 
     if (key_type != NULL) {
-      *key_type = SFTP_KEY_MLDSA87_P384;
+      if (strcmp(pkey_type, "ssh-mldsa87-p384") == 0) {
+        *key_type = SFTP_KEY_MLDSA87_P384;
+
+      } else {
+        *key_type = SFTP_KEY_MLDSA87_P384_CERT;
+      }
+    }
+
+    /* If we have an SSH MLDSA87-P384 certificate, we need to read/skip the
+     * nonce here.
+     */
+    if (strcmp(pkey_type, "ssh-mldsa87-p384-cert") == 0) {
+      res = sftp_certs_read_nonce(p, pkey_data, pkey_datalen, pkey_type, NULL);
+      if (res == 0) {
+        pr_trace_msg(trace_channel, 19,
+          "error reading nonce from %s certificate", pkey_type);
+        (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+          "error reading %s key: invalid/unsupported key format", pkey_type);
+        return 0;
+      }
+
+      pkey_datalen -= res;
+      pkey_data += res;
+      len += res;
     }
 
     res = sftp_msg_read_int2(p, &pkey_data, &pkey_datalen, &public_keylen);
@@ -2285,6 +2311,10 @@ static const char *get_key_type_desc(enum sftp_key_type_e key_type) {
       key_desc = "MLDSA44-ED25519-CERT";
       break;
 
+    case SFTP_KEY_MLDSA87_P384_CERT:
+      key_desc = "MLDSA87-P384-CERT";
+      break;
+
     default:
       key_desc = "undefined";
       break;
@@ -2307,6 +2337,7 @@ int sftp_keys_is_cert_type(enum sftp_key_type_e key_type) {
     case SFTP_KEY_ED25519_CERT:
     case SFTP_KEY_ED448_CERT:
     case SFTP_KEY_MLDSA44_ED25519_CERT:
+    case SFTP_KEY_MLDSA87_P384_CERT:
       res = TRUE;
       break;
 
@@ -2924,6 +2955,32 @@ static int mldsa44_ed25519_compare_keys(pool *p,
 }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+static int mldsa87_p384_compare_keys(pool *p,
+    unsigned char *remote_pubkey_data, uint32_t remote_pubkey_datalen,
+    unsigned char *local_pubkey_data, uint32_t local_pubkey_datalen) {
+  int res = 0;
+
+  pr_trace_msg(trace_channel, 19,
+    "comparing MLDSA87-P384 keys (local %lu bytes, remote %lu bytes)",
+    (unsigned long) local_pubkey_datalen,
+    (unsigned long) remote_pubkey_datalen);
+
+  if (remote_pubkey_datalen != local_pubkey_datalen) {
+    return -1;
+  }
+
+  if (memcmp(remote_pubkey_data, local_pubkey_data,
+      remote_pubkey_datalen) != 0) {
+    res = -1;
+  }
+
+  return res;
+}
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
+
 static enum sftp_key_type_e get_noncert_key_type(enum sftp_key_type_e key_type) {
   enum sftp_key_type_e noncert_key_type = SFTP_KEY_UNKNOWN;
 
@@ -2966,6 +3023,10 @@ static enum sftp_key_type_e get_noncert_key_type(enum sftp_key_type_e key_type) 
 
     case SFTP_KEY_MLDSA44_ED25519_CERT:
       noncert_key_type = SFTP_KEY_MLDSA44_ED25519;
+      break;
+
+    case SFTP_KEY_MLDSA87_P384_CERT:
+      noncert_key_type = SFTP_KEY_MLDSA87_P384;
       break;
 
     default:
@@ -3023,15 +3084,17 @@ int sftp_keys_compare_keys(pool *p,
 
     remote_raw_key_type = get_noncert_key_type(remote_key_type);
 
-    /* Ed25519/Ed448/MLDS44-Ed15519 keys do not have corresponding EVP_PKEY
-     * objects, so their comparisons are done manually.  Which, in turn, means
-     * we need to ensure that their bytes have any cert-specific prefaced bytes,
-     * such as certificate algorithm name and nonce, removed.  After that,
-     * we need to re-add the non-cert key algorithm name prefix.
+    /* Ed25519/Ed448/MLDS44-Ed15519/MLDSA87-P384 certs do not have
+     * corresponding EVP_PKEY objects, so their comparisons are done manually.
+     * Which, in turn, means we need to ensure that their bytes have any
+     * cert-specific prefaced bytes, such as certificate algorithm name and
+     * nonce, removed.  After that, we need to re-add the non-cert key
+     * algorithm name prefix.
      */
     if (remote_key_type == SFTP_KEY_ED25519_CERT ||
         remote_key_type == SFTP_KEY_ED448_CERT ||
-        remote_key_type == SFTP_KEY_MLDSA44_ED25519_CERT) {
+        remote_key_type == SFTP_KEY_MLDSA44_ED25519_CERT ||
+        remote_key_type == SFTP_KEY_MLDSA87_P384_CERT) {
       char *key_algo = NULL, *pkey_type = NULL;
       uint32_t header_len, nonce_len;
 
@@ -3066,6 +3129,9 @@ int sftp_keys_compare_keys(pool *p,
 
       } else if (remote_key_type == SFTP_KEY_MLDSA44_ED25519_CERT) {
         key_algo = "ssh-mldsa44-ed25519";
+
+      } else if (remote_key_type == SFTP_KEY_MLDSA87_P384_CERT) {
+        key_algo = "ssh-mldsa87-p384";
       }
 
       if (key_algo != NULL) {
@@ -3181,6 +3247,20 @@ int sftp_keys_compare_keys(pool *p,
       res = FALSE;
     }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+  } else if (remote_key_type == SFTP_KEY_MLDSA87_P384 &&
+             remote_key_type == local_key_type) {
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    if (mldsa87_p384_compare_keys(p, remote_pubkey_data,
+        remote_pubkey_datalen, local_pubkey_data, local_pubkey_datalen) == 0) {
+      res = TRUE;
+
+    } else {
+      res = FALSE;
+    }
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
   } else {
     if (pr_trace_get_level(trace_channel) >= 17) {
@@ -5234,7 +5314,8 @@ static int handle_mldsa87_p384_hostkey(pool *p,
       return -1;
     }
 
-    if (strcmp(pkey_type, "ssh-mldsa87-p384") != 0) {
+    if (strcmp(pkey_type, "ssh-mldsa87-p384") != 0 &&
+        strcmp(pkey_type, "ssh-mldsa87-p384-cert") != 0) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
         "expected MLDSA87-P384 key type from SSH agent key data, got '%s'",
         pkey_type);
@@ -5379,7 +5460,7 @@ static int handle_mldsa87_p384_hostkey(pool *p,
 
   return 0;
 }
-#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+#endif /* HAVE_MLDSA44_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
 static int handle_hostcert(pool *p, struct sftp_cert *cert) {
   int xerrno;
@@ -5445,6 +5526,14 @@ static int handle_hostcert(pool *p, struct sftp_cert *cert) {
       hostkey = sftp_mldsa44_ed25519_hostkey;
       break;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case SFTP_KEY_MLDSA87_P384_CERT:
+      hostkey = sftp_mldsa87_p384_hostkey;
+      break;
+#endif /* HAVE_MLDSA44_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
     default:
       break;
@@ -5555,6 +5644,38 @@ static int handle_hostcert(pool *p, struct sftp_cert *cert) {
       break;
     }
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case SFTP_KEY_MLDSA87_P384_CERT: {
+      int res;
+      unsigned char *buf, *ptr;
+      uint32_t bufsz, buflen;
+
+      buflen = bufsz = 16384;
+      ptr = buf = palloc(tmp_pool, bufsz);
+
+      res = get_mldsa87_p384_hostkey_data(tmp_pool, &buf, &ptr, &buflen);
+      if (res == 0) {
+        if (sftp_keys_compare_keys(tmp_pool, cert->pubkey_data,
+            cert->pubkey_datalen, ptr, (bufsz - buflen)) == TRUE) {
+          hostkey->cert = cert;
+          pr_trace_msg(trace_channel, 17,
+            "matching HostKey found for %s certificate", cert->pubkey_algo);
+
+        } else {
+          pr_trace_msg(trace_channel, 11,
+            "no matching HostKey found for %s certificate", cert->pubkey_algo);
+        }
+
+      } else {
+        pr_trace_msg(trace_channel, 11,
+          "no matching HostKey found for %s certificate", cert->pubkey_algo);
+      }
+      break;
+    }
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
     default:
       /* Non-certificate types are ignored here; we shouldn't see them. */
@@ -6149,6 +6270,16 @@ static int get_mldsa44_ed25519_hostkey_data(pool *p, unsigned char **buf,
 #if defined(HAVE_MLDSA87_OPENSSL) && \
     defined(PR_USE_OPENSSL_ECC) && \
     defined(HAVE_SHA512_OPENSSL)
+static int get_mldsa87_p384_hostcert_data(pool *p, unsigned char **buf,
+    unsigned char **ptr, uint32_t *buflen) {
+  if (sftp_mldsa87_p384_hostkey->cert == NULL) {
+    return -1;
+  }
+
+  return get_hostcert_data(p, buf, ptr, buflen,
+    sftp_mldsa87_p384_hostkey->cert);
+}
+
 static int get_mldsa87_p384_hostkey_data(pool *p, unsigned char **buf,
     unsigned char **ptr, uint32_t *buflen) {
   unsigned char *mldsa87_public_key = NULL, *p384_public_key = NULL, *tmp_ptr;
@@ -6400,6 +6531,15 @@ const unsigned char *sftp_keys_get_hostkey_data(pool *p,
     defined(HAVE_SHA512_OPENSSL)
     case SFTP_KEY_MLDSA87_P384: {
       res = get_mldsa87_p384_hostkey_data(p, &buf, &ptr, &buflen);
+      if (res < 0) {
+        return NULL;
+      }
+
+      break;
+    }
+
+    case SFTP_KEY_MLDSA87_P384_CERT: {
+      res = get_mldsa87_p384_hostcert_data(p, &buf, &ptr, &buflen);
       if (res < 0) {
         return NULL;
       }
@@ -8212,6 +8352,15 @@ int sftp_keys_verify_pubkey_type(pool *p, unsigned char *pubkey_data,
       break;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+    case SFTP_KEY_MLDSA87_P384:
+    case SFTP_KEY_MLDSA87_P384_CERT:
+      res = TRUE;
+      break;
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
+
     default:
       /* No matching public key type/algorithm. */
       errno = ENOENT;
@@ -9389,11 +9538,32 @@ static int mldsa87_p384_verify_signed_data(pool *p,
     return -1;
   }
 
-  if (strcmp(pkey_type, "ssh-mldsa87-p384") != 0) {
+  if (strcmp(pkey_type, "ssh-mldsa87-p384") != 0 &&
+      strcmp(pkey_type, "ssh-mldsa87-p384-cert") != 0) {
     pr_trace_msg(trace_channel, 17, "public key type '%s' does not match "
-      "expected key type 'ssh-mldsa87-p384'", pkey_type);
+      "expected key types 'ssh-mldsa87-p384', 'ssh-mldsa87-p384-cert'",
+      pkey_type);
     errno = EINVAL;
     return -1;
+  }
+
+  /* If we have an SSH MLDSA87-P384 certificate, we need to read/skip the
+   * nonce here.
+   */
+  if (strcmp(pkey_type, "ssh-mldsa87-p384-cert") == 0) {
+    len = sftp_certs_read_nonce(p, pubkey_data, pubkey_datalen, pkey_type,
+      NULL);
+    if (len == 0) {
+      pr_trace_msg(trace_channel, 19,
+        "error reading nonce from %s certificate", pkey_type);
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error reading %s key: invalid/unsupported key format", pkey_type);
+      errno = EINVAL;
+      return -1;
+    }
+
+    pubkey_datalen -= len;
+    pubkey_data += len;
   }
 
   len = sftp_msg_read_int2(p, &pubkey_data, &pubkey_datalen, &public_keylen);
@@ -9918,12 +10088,27 @@ int sftp_keys_verify_signed_data(pool *p, const char *pubkey_algo,
 #if defined(PR_USE_SODIUM)
   } else if (strcmp(sig_type, "ssh-ed25519") == 0 ||
              strcmp(sig_type, "sk-ssh-ed25519@openssh.com") == 0) {
+    if (strcmp(pubkey_algo, sig_type) != 0 &&
+        strcmp(pubkey_algo, "ssh-ed25519-cert") != 0 &&
+        strcmp(pubkey_algo, "ssh-ed25519-cert-v01@openssh.com") != 0) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "unable to verify signed data: public key algorithm '%s' does not "
+        "match signature algorithm '%s'", pubkey_algo, sig_type);
+      return -1;
+    }
     res = ed25519_verify_signed_data(p, pubkey_data, pubkey_datalen,
       details, signature, signature_len, sig_data, sig_datalen);
 #endif /* PR_USE_SODIUM */
 
 #if defined(HAVE_X448_OPENSSL)
   } else if (strcmp(sig_type, "ssh-ed448") == 0) {
+    if (strcmp(pubkey_algo, sig_type) != 0) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "unable to verify signed data: public key algorithm '%s' does not "
+        "match signature algorithm '%s'", pubkey_algo, sig_type);
+      return -1;
+    }
+
     res = ed448_verify_signed_data(p, pubkey_data, pubkey_datalen, signature,
       signature_len, sig_data, sig_datalen);
 #endif /* HAVE_X448_OPENSSL */
@@ -9933,6 +10118,14 @@ int sftp_keys_verify_signed_data(pool *p, const char *pubkey_algo,
     defined(HAVE_SHA512_OPENSSL)
   } else if (strcmp(sig_type, "ssh-mldsa44-ed25519") == 0 ||
              strcmp(sig_type, "ssh-mldsa44-ed25519@openssh.com") == 0) {
+    if (strcmp(pubkey_algo, sig_type) != 0 &&
+        strcmp(pubkey_algo, "ssh-mldsa44-ed25519-cert") != 0) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "unable to verify signed data: public key algorithm '%s' does not "
+        "match signature algorithm '%s'", pubkey_algo, sig_type);
+      return -1;
+    }
+
     res = mldsa44_ed25519_verify_signed_data(p, pubkey_data, pubkey_datalen,
       signature, signature_len, sig_data, sig_datalen);
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
@@ -9940,7 +10133,16 @@ int sftp_keys_verify_signed_data(pool *p, const char *pubkey_algo,
 #if defined(HAVE_MLDSA87_OPENSSL) && \
     defined(PR_USE_OPENSSL_ECC) && \
     defined(HAVE_SHA512_OPENSSL)
-  } else if (strcmp(sig_type, "ssh-mldsa87-p384") == 0) {
+  } else if (strcmp(sig_type, "ssh-mldsa87-p384") == 0 ||
+             strcmp(sig_type, "ssh-mldsa87-p384-cert") == 0) {
+    if (strcmp(pubkey_algo, sig_type) != 0 &&
+        strcmp(pubkey_algo, "ssh-mldsa87-p384-cert") != 0) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "unable to verify signed data: public key algorithm '%s' does not "
+        "match signature algorithm '%s'", pubkey_algo, sig_type);
+      return -1;
+    }
+
     res = mldsa87_p384_verify_signed_data(p, pubkey_data, pubkey_datalen,
       signature, signature_len, sig_data, sig_datalen);
 #endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */

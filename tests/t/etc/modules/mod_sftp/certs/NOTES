@@ -34,6 +34,9 @@ To sign the RSA user certificates:
   $ ssh-keygen -s authorized_user_rsa_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -n proftpd -V +30d -z 6 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./user_rsa_ca_mldsa44_ed25519_cert.pub
 
+  $ ssh-keygen -s authorized_user_rsa_ca_key -I "mod_sftp test MLDSA87-P384 cert" -n proftpd -V +30d -z 7 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./user_rsa_ca_mldsa87_p384_cert.pub
+
 ------------------------------------------
 To create the ECDSA256 user CA key files:
 
@@ -62,6 +65,9 @@ To sign the user certificates:
 
   $ ssh-keygen -s authorized_user_ecdsa256_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -n proftpd -V +30d -z 15 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./user_ecdsa256_ca_mldsa44_ed25519_cert.pub
+
+  $ ssh-keygen -s authorized_user_ecdsa256_ca_key -I "mod_sftp test MLDSA87-P384 cert" -n proftpd -V +30d -z 16 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./user_ecdsa256_ca_mldsa87_p384_cert.pub
 
 ------------------------------------------
 To create the ECDSA384 user CA key files:
@@ -92,6 +98,9 @@ To sign the user certificates:
   $ ssh-keygen -s authorized_user_ecdsa384_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -n proftpd -V +30d -z 25 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./user_ecdsa384_ca_mldsa44_ed25519_cert.pub
 
+  $ ssh-keygen -s authorized_user_ecdsa384_ca_key -I "mod_sftp test MLDSA87-P384 cert" -n proftpd -V +30d -z 26 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./user_ecdsa384_ca_mldsa87_p384_cert.pub
+
 ------------------------------------------
 To create the ECDSA521 user CA key files:
 
@@ -120,6 +129,9 @@ To sign the user certificates:
 
   $ ssh-keygen -s authorized_user_ecdsa521_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -n proftpd -V +30d -z 35 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./user_ecdsa521_ca_mldsa44_ed25519_cert.pub
+
+  $ ssh-keygen -s authorized_user_ecdsa521_ca_key -I "mod_sftp test MLDSA87-P384 cert" -n proftpd -V +30d -z 36 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./user_ecdsa521_ca_mldsa87_p384_cert.pub
 
 -----------------------------------------
 To create the ED25519 user CA key files:
@@ -150,6 +162,9 @@ To sign the user certificates:
   $ ssh-keygen -s authorized_user_ed25519_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -n proftpd -V +30d -z 45 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./user_ed25519_ca_mldsa44_ed25519_cert.pub
 
+  $ ssh-keygen -s authorized_user_ed25519_ca_key -I "mod_sftp test MLDSA87-P384 cert" -n proftpd -V +30d -z 46 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./user_ed25519_ca_mldsa87_p384_cert.pub
+
 -----------------------------------------
 To create the MLDSA44-ED25519 user CA key files:
 
@@ -178,6 +193,41 @@ To sign the user certificates:
 
   $ ssh-keygen -s authorized_user_mldsa44_ed25519_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -n proftpd -V +30d -z 55 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./user_mldsa44_ed25519_ca_mldsa44_ed25519_cert.pub
+
+  $ ssh-keygen -s authorized_user_mldsa44_ed25519_ca_key -I "mod_sftp test MLDSA87-P384 cert" -n proftpd -V +30d -z 56 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./user_mldsa44_ed25519_ca_mldsa87_p384_cert.pub
+
+-----------------------------------------
+To create the MLDSA87-P384 user CA key files:
+
+  $ ssh-keygen -t mldsa87-p384 -C "ProFTPD mod_sftp Testing MLDSA87-P384 User CA Key" -f authorized_user_mldsa87_p384_ca_key
+
+  # After this, manually edit the generated text to replace the OpenSSH
+  # Comment with the above -C text.
+  $ ssh-keygen -e -f ./authorized_user_mldsa87_p384_ca_key.pub > authorized_user_mldsa87_p384_ca_keys
+
+To sign the user certificates:
+
+  $ ssh-keygen -s authorized_user_mldsa87_p384_ca_key -I "mod_sftp test RSA cert" -n proftpd -V +30d -z 60 ../test_rsa_key.pub
+  $ mv ../test_rsa_key-cert.pub ./user_mldsa87_p384_ca_rsa_cert.pub
+
+  $ ssh-keygen -s authorized_user_mldsa87_p384_ca_key -I "mod_sftp test ECDSA256 cert" -n proftpd -V +30d -z 61 ../test_ecdsa256_key.pub
+  $ mv ../test_ecdsa256_key-cert.pub ./user_mldsa87_p384_ca_ecdsa256_cert.pub
+
+  $ ssh-keygen -s authorized_user_mldsa87_p384_ca_key -I "mod_sftp test ECDSA384 cert" -n proftpd -V +30d -z 62 ../test_ecdsa384_key.pub
+  $ mv ../test_ecdsa384_key-cert.pub ./user_mldsa87_p384_ca_ecdsa384_cert.pub
+
+  $ ssh-keygen -s authorized_user_mldsa87_p384_ca_key -I "mod_sftp test ECDSA521 cert" -n proftpd -V +30d -z 63 ../test_ecdsa521_key.pub
+  $ mv ../test_ecdsa521_key-cert.pub ./user_mldsa87_p384_ca_ecdsa521_cert.pub
+
+  $ ssh-keygen -s authorized_user_mldsa87_p384_ca_key -I "mod_sftp test ED25519 cert" -n proftpd -V +30d -z 64 ../test_openssh_ed25519_key.pub
+  $ mv ../test_openssh_ed25519_key-cert.pub ./user_mldsa87_p384_ca_ed25519_cert.pub
+
+  $ ssh-keygen -s authorized_user_mldsa87_p384_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -n proftpd -V +30d -z 65 ../test_openssh_mldsa44_ed25519_key.pub
+  $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./user_mldsa87_p384_ca_mldsa44_ed25519_cert.pub
+
+  $ ssh-keygen -s authorized_user_mldsa87_p384_ca_key -I "mod_sftp test MLDSA87-P384 cert" -n proftpd -V +30d -z 66 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./user_mldsa87_p384_ca_mldsa87_p384_cert.pub
 
 -------------------------------------
 Host CAs, Certificates
@@ -218,6 +268,9 @@ To sign the RSA host certificates:
   $ ssh-keygen -s authorized_host_rsa_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -h -n 127.0.0.1 -V +30d -z 106 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./host_rsa_ca_mldsa44_ed25519_cert.pub
 
+  $ ssh-keygen -s authorized_host_rsa_ca_key -I "mod_sftp test MLDSA87-P384 cert" -h -n 127.0.0.1 -V +30d -z 107 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./host_rsa_ca_mldsa87_p384_cert.pub
+
 ------------------------------------------
 To create the ECDSA256 host CA key files:
 
@@ -246,6 +299,9 @@ To sign the host certificates:
 
   $ ssh-keygen -s authorized_host_ecdsa256_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -h -n 127.0.0.1 -V +30d -z 115 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./host_ecdsa256_ca_mldsa44_ed25519_cert.pub
+
+  $ ssh-keygen -s authorized_host_ecdsa256_ca_key -I "mod_sftp test MLDSA87-P384 cert" -h -n 127.0.0.1 -V +30d -z 116 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./host_ecdsa256_ca_mldsa87_p384_cert.pub
 
 ------------------------------------------
 To create the ECDSA384 host CA key files:
@@ -276,6 +332,9 @@ To sign the host certificates:
   $ ssh-keygen -s authorized_host_ecdsa384_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -h -n 127.0.0.1 -V +30d -z 125 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./host_ecdsa384_ca_mldsa44_ed25519_cert.pub
 
+  $ ssh-keygen -s authorized_host_ecdsa384_ca_key -I "mod_sftp test MLDSA87-P384 cert" -h -n 127.0.0.1 -V +30d -z 126 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./host_ecdsa384_ca_mldsa87_p384_cert.pub
+
 ------------------------------------------
 To create the ECDSA521 host CA key files:
 
@@ -304,6 +363,9 @@ To sign the host certificates:
 
   $ ssh-keygen -s authorized_host_ecdsa521_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -h -n 127.0.0.1 -V +30d -z 135 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./host_ecdsa521_ca_mldsa44_ed25519_cert.pub
+
+  $ ssh-keygen -s authorized_host_ecdsa521_ca_key -I "mod_sftp test MLDSA87-P384 cert" -h -n 127.0.0.1 -V +30d -z 136 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./host_ecdsa521_ca_mldsa87_p384_cert.pub
 
 -----------------------------------------
 To create the ED25519 host CA key files:
@@ -334,6 +396,9 @@ To sign the host certificates:
   $ ssh-keygen -s authorized_host_ed25519_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -h -n 127.0.0.1 -V +30d -z 145 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./host_ed25519_ca_mldsa44_ed25519_cert.pub
 
+  $ ssh-keygen -s authorized_host_ed25519_ca_key -I "mod_sftp test MLDSA87-P384 cert" -h -n 127.0.0.1 -V +30d -z 146 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./host_ed25519_ca_mldsa87_p384_cert.pub
+
 -----------------------------------------
 To create the MLDS44-ED25519 host CA key files:
 
@@ -363,3 +428,37 @@ To sign the host certificates:
   $ ssh-keygen -s authorized_host_mldsa44_ed25519_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -h -n 127.0.0.1 -V +30d -z 155 ../test_openssh_mldsa44_ed25519_key.pub
   $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./host_mldsa44_ed25519_ca_mldsa44_ed25519_cert.pub
 
+  $ ssh-keygen -s authorized_host_mldsa44_ed25519_ca_key -I "mod_sftp test MLDSA87-P384 cert" -h -n 127.0.0.1 -V +30d -z 156 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./host_mldsa44_ed25519_ca_mldsa87_p384_cert.pub
+
+-----------------------------------------
+To create the MLDS87-P384 host CA key files:
+
+  $ ssh-keygen -t mldsa87-p384 -C "ProFTPD mod_sftp Testing MLDSA87-P384 Host CA Key" -f authorized_host_mldsa87_p384_ca_key
+
+  # After this, manually edit the generated text to replace the OpenSSH
+  # Comment with the above -C text.
+  $ ssh-keygen -e -f ./authorized_host_mldsa87_p384_ca_key.pub > authorized_host_mldsa87_p384_ca_keys
+
+To sign the host certificates:
+
+  $ ssh-keygen -s authorized_host_mldsa87_p384_ca_key -I "mod_sftp test RSA cert" -h -n 127.0.0.1 -V +30d -z 160 ../test_rsa_key.pub
+  $ mv ../test_rsa_key-cert.pub ./host_mldsa87_p384_ca_rsa_cert.pub
+
+  $ ssh-keygen -s authorized_host_mldsa87_p384_ca_key -I "mod_sftp test ECDSA256 cert" -h -n 127.0.0.1 -V +30d -z 161 ../test_ecdsa256_key.pub
+  $ mv ../test_ecdsa256_key-cert.pub ./host_mldsa87_p384_ca_ecdsa256_cert.pub
+
+  $ ssh-keygen -s authorized_host_mldsa87_p384_ca_key -I "mod_sftp test ECDSA384 cert" -h -n 127.0.0.1 -V +30d -z 162 ../test_ecdsa384_key.pub
+  $ mv ../test_ecdsa384_key-cert.pub ./host_mldsa87_p384_ca_ecdsa384_cert.pub
+
+  $ ssh-keygen -s authorized_host_mldsa87_p384_ca_key -I "mod_sftp test ECDSA521 cert" -h -n 127.0.0.1 -V +30d -z 163 ../test_ecdsa521_key.pub
+  $ mv ../test_ecdsa521_key-cert.pub ./host_mldsa87_p384_ca_ecdsa521_cert.pub
+
+  $ ssh-keygen -s authorized_host_mldsa87_p384_ca_key -I "mod_sftp test ED25519 cert" -h -n 127.0.0.1 -V +30d -z 164 ../test_openssh_ed25519_key.pub
+  $ mv ../test_openssh_ed25519_key-cert.pub ./host_mldsa87_p384_ca_ed25519_cert.pub
+
+  $ ssh-keygen -s authorized_host_mldsa87_p384_ca_key -I "mod_sftp test MLDSA44-ED25519 cert" -h -n 127.0.0.1 -V +30d -z 165 ../test_openssh_mldsa44_ed25519_key.pub
+  $ mv ../test_openssh_mldsa44_ed25519_key-cert.pub ./host_mldsa87_p384_ca_mldsa44_ed25519_cert.pub
+
+  $ ssh-keygen -s authorized_host_mldsa87_p384_ca_key -I "mod_sftp test MLDSA87-P384 cert" -h -n 127.0.0.1 -V +30d -z 166 ../test_openssh_mldsa87_p384_key.pub
+  $ mv ../test_openssh_mldsa87_p384_key-cert.pub ./host_mldsa87_p384_ca_mldsa87_p384_cert.pub

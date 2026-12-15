@@ -91,6 +91,16 @@ static struct sftp_auth_publickey publickeys[] = {
 #if defined(HAVE_X448_OPENSSL)
   { "ssh-ed448", SFTP_KEY_ED448 },
 #endif /* HAVE_X448_OPENSSL */
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(HAVE_X25519_OPENSSL) && \
+    defined(HAVE_SHA512_OPENSSL)
+  { "ssh-mldsa44-ed25519",	SFTP_KEY_MLDSA44_ED25519 },
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+  { "ssh-mldsa87-p384",		SFTP_KEY_MLDSA87_P384 },
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
   { NULL, 0 }
 };
@@ -132,12 +142,16 @@ static struct sftp_auth_publickey certkeys[] = {
 #if defined(HAVE_X448_OPENSSL)
   { "ssh-ed448-cert",			SFTP_KEY_ED448_CERT },
 #endif /* HAVE_X448_OPENSSL */
-
 #if defined(HAVE_MLDSA44_OPENSSL) && \
     defined(HAVE_X25519_OPENSSL) && \
     defined(HAVE_SHA512_OPENSSL)
   { "ssh-mldsa44-ed25519-cert",		SFTP_KEY_MLDSA44_ED25519_CERT },
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
+#if defined(HAVE_MLDSA87_OPENSSL) && \
+    defined(PR_USE_OPENSSL_ECC) && \
+    defined(HAVE_SHA512_OPENSSL)
+  { "ssh-mldsa87-p384-cert",		SFTP_KEY_MLDSA87_P384_CERT },
+#endif /* HAVE_MLDSA87_OPENSSL, PR_USE_OPENSSL_ECC, HAVE_SHA512_OPENSSL */
 
   { NULL, 0 }
 };
