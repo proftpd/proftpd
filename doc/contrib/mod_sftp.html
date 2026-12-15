@@ -204,6 +204,7 @@ authentication.  The current list of supported SSH certificate algorithms is:
   <li>ecdsa-sha2-nistp521-cert
   <li>ssh-ed25519-cert (<i>requires Sodium</i>)
   <li>ssh-ed448-cert (<i>requires OpenSSL 1.1.1 or later</i>)
+  <li>ssh-mldsa44-ed25519-cert (<i>requires OpenSSL 3.5 or later</li>)
 </ul>
 Note that for backward compatibility, certificate algorithm names with the
 "-v01@openssh.com" suffix are also supported.
@@ -1026,7 +1027,7 @@ Certificates whose matching private key cannot be found will be ignored.
 
 <p>
 You can use either an RSA certificate, a DSA certificate, a ECDSA certificate,
-or an Ed25519 certificate.  Example:
+an Ed25519 certificate, or an MLDSA44-Ed25519 certificate.  Example:
 <pre>
   &lt;IfModule mod_sftp.c&gt;
     SFTPEngine on
@@ -1158,6 +1159,7 @@ of supported host key algorithms is:
   <li>ssh-dss-cert
   <li>ssh-mldsa44-ed25519 (<i>requires OpenSSL 3.5 or later</li>)
   <li>ssh-mldsa87-p384 (<i>requires OpenSSL 3.5 or later</li>)
+  <li>ssh-mldsa44-ed25519-cert (<i>requires OpenSSL 3.5 or later</li>)
   <li>ssh-ed25519 (<i>requires Sodium</i>)
   <li>ssh-ed448 (<i>requires OpenSSL 1.1.1 or later</i>)
   <li>ecdsa-sha2-nistp256

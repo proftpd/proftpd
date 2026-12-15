@@ -130,8 +130,14 @@ static struct sftp_auth_publickey certkeys[] = {
    * difficult.  Perhaps newer PuTTY releases can be used?
    */
 #if defined(HAVE_X448_OPENSSL)
-  { "ssh-ed448-cert",		SFTP_KEY_ED448_CERT },
+  { "ssh-ed448-cert",			SFTP_KEY_ED448_CERT },
 #endif /* HAVE_X448_OPENSSL */
+
+#if defined(HAVE_MLDSA44_OPENSSL) && \
+    defined(HAVE_X25519_OPENSSL) && \
+    defined(HAVE_SHA512_OPENSSL)
+  { "ssh-mldsa44-ed25519-cert",		SFTP_KEY_MLDSA44_ED25519_CERT },
+#endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
   { NULL, 0 }
 };

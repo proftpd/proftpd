@@ -2100,6 +2100,10 @@ static int setup_hostkey_algo(struct sftp_kex *kex, const char *algo) {
   } else if (strcmp(algo, "ssh-mldsa44-ed25519@openssh.com") == 0) {
     kex->use_hostkey_type = kex_used_hostkey_type = SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM;
     res = 0;
+
+  } else if (strcmp(algo, "ssh-mldsa44-ed25519-cert") == 0) {
+    kex->use_hostkey_type = kex_used_hostkey_type = SFTP_KEY_MLDSA44_ED25519_CERT;
+    res = 0;
 #endif /* HAVE_MLDSA44_OPENSSL, HAVE_X25519_OPENSSL, HAVE_SHA512_OPENSSL */
 
 #if defined(HAVE_MLDSA87_OPENSSL) && \
