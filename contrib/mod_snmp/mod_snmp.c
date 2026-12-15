@@ -451,7 +451,7 @@ static int snmp_mkdir(const char *dir, uid_t uid, gid_t gid, mode_t mode) {
 
   umask(prev_mask);
 
-  if (pr_fsio_chown(dir, uid, gid) < 0) {
+  if (pr_fsio_trusted_chown(dir, uid, gid) < 0) {
     return -1;
   }
 
