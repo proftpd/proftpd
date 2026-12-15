@@ -5453,6 +5453,9 @@ int sftp_kex_handle(struct ssh2_packet *pkt) {
     }
 
     switch (msg_type) {
+      /* SFTP_SSH2_MSG_KEX_ECDH_INIT has the same numeric value defined as
+       * SFTP_SSH2_MSG_KEX_DH_INIT, so this case handles them both.
+       */
       case SFTP_SSH2_MSG_KEX_DH_INIT:
         /* This handles the case of SFTP_SSH2_MSG_KEX_DH_GEX_REQUEST_OLD as
          * well; that ID has the same value as the KEX_DH_INIT ID.
@@ -5491,6 +5494,19 @@ int sftp_kex_handle(struct ssh2_packet *pkt) {
         break;
 
       case SFTP_SSH2_MSG_KEX_DH_GEX_REQUEST:
+        /* We might have received an unexpected response for a key exchange
+         * algorithm that was not negotiated.
+         */
+        if (!kex->use_gex) {
+          (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+            "unexpected %s (%d) message received for %s key exchange, "
+            "disconnecting", sftp_ssh2_packet_get_msg_type_desc(msg_type),
+            msg_type, kex->session_names->kex_algo);
+          destroy_kex(kex);
+          destroy_pool(pkt->pool);
+          SFTP_DISCONNECT_CONN(SFTP_SSH2_DISCONNECT_PROTOCOL_ERROR, NULL);
+        }
+
         res = handle_kex_dh_gex(pkt, kex, FALSE);
         if (res < 0) {
           destroy_kex(kex);
