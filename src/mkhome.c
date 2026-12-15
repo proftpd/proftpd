@@ -171,7 +171,7 @@ static int copy_symlink(pool *p, const char *src_dir, const char *src_path,
   }
 
   /* Make sure the new symlink has the proper ownership. */
-  if (pr_fsio_chown(dst_path, uid, gid) < 0) {
+  if (pr_fsio_trusted_chown(dst_path, uid, gid) < 0) {
     pr_log_pri(PR_LOG_WARNING, "CreateHome: error chown'ing '%s' to %s/%s: %s",
       dst_path, pr_uid2str(p, uid), pr_gid2str(p, gid), strerror(errno));
   }
@@ -244,7 +244,7 @@ static int copy_dir(pool *p, const char *src_dir, const char *dst_dir,
       (void) pr_fs_copy_file(src_path, dst_path);
 
       /* Make sure the destination file has the proper ownership and mode. */
-      if (pr_fsio_chown(dst_path, uid, gid) < 0) {
+      if (pr_fsio_trusted_chown(dst_path, uid, gid) < 0) {
         pr_log_pri(PR_LOG_WARNING, "CreateHome: error chown'ing '%s' "
           "to %s/%s: %s", dst_path, pr_uid2str(p, uid), pr_gid2str(p, gid),
           strerror(errno));
