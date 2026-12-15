@@ -54,7 +54,8 @@ enum sftp_key_type_e {
   SFTP_KEY_ECDSA_384_CERT,
   SFTP_KEY_ECDSA_521_CERT,
   SFTP_KEY_ED25519_CERT,
-  SFTP_KEY_ED448_CERT
+  SFTP_KEY_ED448_CERT,
+  SFTP_KEY_MLDSA44_ED25519_CERT
 };
 
 /* Details learned during verification of signed data, such as for
