@@ -1899,8 +1899,7 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
     if (public_keylen != crypto_sign_ed25519_PUBLICKEYBYTES) {
       pr_trace_msg(trace_channel, 8,
         "%s public key length (%lu bytes) does not match expected "
-        "length (%lu bytes)", get_key_type_desc(*key_type),
-        (unsigned long) public_keylen,
+        "length (%lu bytes)", pkey_type, (unsigned long) public_keylen,
         (unsigned long) crypto_sign_ed25519_PUBLICKEYBYTES);
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
         "error reading %s key: invalid/unsupported key format", pkey_type);
@@ -1937,8 +1936,7 @@ static uint32_t read_pkey_from_data(pool *p, unsigned char *pkey_data,
     if (public_keylen != crypto_sign_ed25519_PUBLICKEYBYTES) {
       pr_trace_msg(trace_channel, 8,
         "%s public key length (%lu bytes) does not match expected "
-        "length (%lu bytes)", get_key_type_desc(*key_type),
-        (unsigned long) public_keylen,
+        "length (%lu bytes)", pkey_type, (unsigned long) public_keylen,
         (unsigned long) crypto_sign_ed25519_PUBLICKEYBYTES);
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
         "error reading %s key: invalid/unsupported key format", pkey_type);
