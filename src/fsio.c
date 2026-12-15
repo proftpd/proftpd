@@ -4751,10 +4751,14 @@ int pr_fsio_smkdir2(pool *p, const char *path, mode_t mode, uid_t uid,
   if (uid != (uid_t) -1) {
     if (use_root_chown) {
       PRIVS_ROOT
-    }
 
-    res = pr_fsio_lchown(tmpl_path, uid, gid);
-    xerrno = errno;
+      res = pr_fsio_trusted_lchown(tmpl_path, uid, gid);
+      xerrno = errno;
+
+    } else {
+      res = pr_fsio_lchown(tmpl_path, uid, gid);
+      xerrno = errno;
+    }
 
     if (use_root_chown) {
       PRIVS_RELINQUISH
@@ -4778,10 +4782,14 @@ int pr_fsio_smkdir2(pool *p, const char *path, mode_t mode, uid_t uid,
   } else if (gid != (gid_t) -1) {
     if (use_root_chown) {
       PRIVS_ROOT
-    }
 
-    res = pr_fsio_lchown(tmpl_path, (uid_t) -1, gid);
-    xerrno = errno;
+      res = pr_fsio_trusted_lchown(tmpl_path, (uid_t) -1, gid);
+      xerrno = errno;
+
+    } else {
+      res = pr_fsio_lchown(tmpl_path, (uid_t) -1, gid);
+      xerrno = errno;
+    }
 
     if (use_root_chown) {
       PRIVS_RELINQUISH
