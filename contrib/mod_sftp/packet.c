@@ -1872,14 +1872,27 @@ void sftp_ssh2_packet_handle_ext_info(struct ssh2_packet *pkt) {
 }
 
 void sftp_ssh2_packet_handle_ignore(struct ssh2_packet *pkt) {
-  char *str;
-  size_t len;
 
-  str = sftp_msg_read_string(pkt->pool, &pkt->payload, &pkt->payload_len);
-  len = strlen(str);
+  /* Handle the case where the actual _payload_ is empty, meaning no length
+   * value either.  Some buggy clients felt it OK to send such malformed
+   * packets, because OpenSSH allowed them without complaint.  Sigh.
+   * See Bug #4093.
+   */
+  if (pkt->payload_len > 0) {
+    char *text = NULL;
+    uint32_t len = 0;
 
-  (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-    "client sent SSH_MSG_IGNORE message (%u bytes)", (unsigned int) len);
+    len = sftp_msg_read_string2(pkt->pool, &pkt->payload, &pkt->payload_len,
+      &text);
+    if (len > 0) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "client sent SSH_MSG_IGNORE message (%u bytes)", (unsigned int) len);
+    }
+
+  } else {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "client sent malformed SSH_MSG_IGNORE message");
+  }
 
   destroy_pool(pkt->pool);
 }

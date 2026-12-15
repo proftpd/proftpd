@@ -348,17 +348,6 @@ uint32_t sftp_msg_read_string2(pool *p, unsigned char **buf, uint32_t *buflen,
     char **str) {
   uint32_t data_len = 0, len = 0;
 
-  /* If there is no data remaining, treat this as if the string is empty
-   * (see Bug#4093).
-   */
-  if (*buflen == 0) {
-    pr_trace_msg(trace_channel, 9,
-      "malformed message format (buflen = %lu) for reading string, using \"\"",
-      (unsigned long) *buflen);
-    *str = pstrdup(p, "");
-    return 1;
-  }
-
   len = sftp_msg_read_int2(p, buf, buflen, &data_len);
   if (len == 0) {
     return 0;
