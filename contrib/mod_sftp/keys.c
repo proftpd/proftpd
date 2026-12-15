@@ -2126,6 +2126,10 @@ static void debug_rsa_key(pool *p, const char *label, RSA *rsa) {
 static int get_pkey_type(EVP_PKEY *pkey) {
   int pkey_type;
 
+  if (pkey == NULL) {
+    return EVP_PKEY_NONE;
+  }
+
 #if OPENSSL_VERSION_NUMBER >= 0x10100000L && \
     !defined(HAVE_LIBRESS)
   pkey_type = EVP_PKEY_base_id(pkey);
@@ -5200,10 +5204,26 @@ int sftp_keys_verify_pubkey_type(pool *p, unsigned char *pubkey_data,
     case SFTP_KEY_RSA:
     case SFTP_KEY_RSA_SHA256:
     case SFTP_KEY_RSA_SHA512:
+      /* The client told us it was sending an RSA key, but actually provided
+       * data for something else.
+       */
+      if (pkey == NULL) {
+        errno = ENOENT;
+        return -1;
+      }
+
       res = (get_pkey_type(pkey) == EVP_PKEY_RSA);
       break;
 
     case SFTP_KEY_DSA:
+      /* The client told us it was sending a DSA key, but actually provided
+       * data for something else.
+       */
+      if (pkey == NULL) {
+        errno = ENOENT;
+        return -1;
+      }
+
       res = (get_pkey_type(pkey) == EVP_PKEY_DSA);
       break;
 
@@ -5211,6 +5231,14 @@ int sftp_keys_verify_pubkey_type(pool *p, unsigned char *pubkey_data,
     case SFTP_KEY_ECDSA_256:
     case SFTP_KEY_ECDSA_384:
     case SFTP_KEY_ECDSA_521:
+      /* The client told us it was sending an ECDSA key, but actually provided
+       * data for something else.
+       */
+      if (pkey == NULL) {
+        errno = ENOENT;
+        return -1;
+      }
+
       if (get_pkey_type(pkey) == EVP_PKEY_EC) {
         EC_KEY *ec;
         int ec_nid;
@@ -5236,6 +5264,14 @@ int sftp_keys_verify_pubkey_type(pool *p, unsigned char *pubkey_data,
       break;
 
     case SFTP_KEY_ECDSA_256_SK:
+      /* The client told us it was sending an ECDSA SK key, but actually
+       * provided data for something else.
+       */
+      if (pkey == NULL) {
+        errno = ENOENT;
+        return -1;
+      }
+
       if (get_pkey_type(pkey) == EVP_PKEY_EC) {
         EC_KEY *ec;
         int ec_nid;
