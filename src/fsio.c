@@ -1249,8 +1249,17 @@ static int fs_cmp(const void *a, const void *b) {
 static int trusted_user_owner_change(void) {
   int trusted = FALSE;
 
-  if (session.uid == PR_ROOT_UID) {
+  /* If a client has not authenticated yet, fall back to the "trusted"
+   * i.e. non-invasive, behavior.
+   */
+  if (session.user == NULL) {
     trusted = TRUE;
+  }
+
+  if (trusted == FALSE) {
+    if (session.uid == PR_ROOT_UID) {
+      trusted = TRUE;
+    }
   }
 
   return trusted;
@@ -1259,8 +1268,17 @@ static int trusted_user_owner_change(void) {
 static int trusted_group_owner_change(struct stat *st, uid_t target_gid) {
   int trusted = FALSE;
 
-  if (session.uid == PR_ROOT_UID) {
+  /* If a client has not authenticated yet, fall back to the "trusted"
+   * i.e. non-invasive, behavior.
+   */
+  if (session.user == NULL) {
     trusted = TRUE;
+  }
+
+  if (trusted == FALSE) {
+    if (session.uid == PR_ROOT_UID) {
+      trusted = TRUE;
+    }
   }
 
   if (trusted == FALSE) {
