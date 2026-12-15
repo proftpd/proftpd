@@ -304,7 +304,7 @@ uint32_t sftp_msg_read_mpint2(pool *p, unsigned char **buf, uint32_t *buflen,
 
   ptr = (const unsigned char *) mpint_data;
   if ((ptr[0] & 0x80) != 0) {
-    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+    pr_trace_msg(trace_channel, 8, "%s",
       "message format error: negative mpint numbers not supported");
     return 0;
   }
