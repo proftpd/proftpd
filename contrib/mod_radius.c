@@ -2572,49 +2572,53 @@ static radius_attrib_t *radius_get_attrib(radius_packet_t *packet,
 static radius_attrib_t *radius_get_vendor_attrib(radius_packet_t *packet,
     unsigned char type) {
   radius_attrib_t *attrib = (radius_attrib_t *) &packet->data;
+  unsigned int len = ntohs(packet->length);
 
-  while (attrib != NULL) {
-    unsigned int vendor_id = 0;
+  if (len < RADIUS_HEADER_LEN) {
+    return NULL;
+  }
+  len -= RADIUS_HEADER_LEN;
 
+  /* Walk the attributes within the packet length.  Note that an attribute's
+   * length includes its type and length octets.
+   */
+  while (len >= 2) {
     pr_signals_handle();
 
-    if (attrib->length == 0) {
+    if (attrib->length < 2 ||
+        attrib->length > len) {
       (void) pr_log_writefile(radius_logfd, MOD_RADIUS_VERSION,
         "packet includes invalid length (%u) for attribute type %u, rejecting",
         attrib->length, attrib->type);
       return NULL;
     }
 
-    if (attrib->type != RADIUS_VENDOR_SPECIFIC) {
-      attrib = (radius_attrib_t *) ((char *) attrib + attrib->length);
-      continue;
-    }
+    /* A Vendor-Specific attribute holds a four octet Vendor-Id, followed by
+     * the VSA (type, length, value).
+     */
+    if (attrib->type == RADIUS_VENDOR_SPECIFIC &&
+        attrib->length >= 8) {
+      unsigned int vendor_id = 0;
 
-    /* The first four octets (bytes) of data will contain the Vendor-Id. */
-    if (attrib->length >= 4) {
       memcpy(&vendor_id, attrib->data, 4);
       vendor_id = ntohl(vendor_id);
-    }
 
-    if (vendor_id != radius_vendor_id) {
-      attrib = (radius_attrib_t *) ((char *) attrib + attrib->length);
-      continue;
-    }
+      if (vendor_id == radius_vendor_id) {
+        radius_attrib_t *vsa;
 
-    /* Parse the data value for this attribute into a VSA structure. */
-    if (attrib->length > 4) {
-      radius_attrib_t *vsa = NULL;
+        vsa = (radius_attrib_t *) ((char *) attrib->data + sizeof(int));
 
-      vsa = (radius_attrib_t *) ((char *) attrib->data + sizeof(int));
-
-      /* Does this VSA have the type requested? */
-      if (vsa->type != type) {
-        attrib = (radius_attrib_t *) ((char *) attrib + attrib->length);
-        continue;
+        /* Does this VSA have the type requested, and fit in the attribute? */
+        if (vsa->type == type &&
+            vsa->length >= 2 &&
+            vsa->length <= attrib->length - 6) {
+          return vsa;
+        }
       }
-
-      return vsa;
     }
+
+    len -= attrib->length;
+    attrib = (radius_attrib_t *) ((char *) attrib + attrib->length);
   }
 
   return NULL;
