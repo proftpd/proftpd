@@ -29,12 +29,12 @@ have access to do, should they have normal shell access to their filesystem
 directories and files.
 
 <p>
-this also means that any configured <code>&lt;Limit&gt;</code> policy that
+This also means that any configured <code>&lt;Limit&gt;</code> policy that
 appears to <i>grant</i> access to some files or directories, when the underlying
 filesystem permissions do not allow access, <em>do not override</em>.  Put
 another way, the underlying filesystem access <b>always wins</b>.  Any
-configured <code>&lt;Limit&gt;</code> <em>never</em> override the filesystem
-permissions.
+configured <code>&lt;Limit&gt;</code> policies <em>never</em> override the
+filesystem permissions.
 
 <p>
 The <code>&lt;Limit&gt;</code> policies that ProFTPD supports are intended
@@ -43,7 +43,7 @@ are intended to be <em>best effort</em> only.  We strive to make these policies
 consistently enforced, but recognize that edge cases can and <i>will</i> arise.
 Cases which avoid or "bypass" these configuration policies are <b>not</b>
 security issues, <i>per se</i>; they are bugs to be addressed, and we are
-committed to addressing such issues as they are brought to our attention.
+committed to addressing such issues as they are encountered/found.
 
 <p>
 This philosophy also covers such directives as:
