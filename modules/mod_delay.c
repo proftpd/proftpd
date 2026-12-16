@@ -1119,6 +1119,10 @@ static int delay_table_load(int lock_table) {
             pr_signals_handle();
             continue;
           }
+
+          pr_trace_msg(trace_channel, 1, "error unlocking DelayTable '%s': %s",
+            delay_tab.dt_path, strerror(errno));
+          break;
         }
       }
 
