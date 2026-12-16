@@ -1463,6 +1463,27 @@ START_TEST (hex2bin_test) {
   ck_assert_msg(res == NULL, "Successfully unhexified '%s' unexpectedly", hex);
   ck_assert_msg(errno == ERANGE, "Expected ERANGE (%d), got %s (%d)", ERANGE,
     strerror(errno), errno);
+
+  /* Handle odd-length data properly; decoding it requires reading one
+   * character past the end of the given data, and writing one byte past the
+   * end of the allocated data.
+   */
+  hex = (const unsigned char *) "11223";
+  hex_len = strlen((char *) hex);
+  res = pr_str_hex2bin(p, hex, hex_len, &len);
+  ck_assert_msg(res == NULL, "Successfully unhexified '%s' unexpectedly", hex);
+  ck_assert_msg(errno == EINVAL, "Expected EINVAL (%d), got %s (%d)", EINVAL,
+    strerror(errno), errno);
+
+  /* Same, but where the character past the end of the data is itself a valid
+   * hex character.
+   */
+  hex = (const unsigned char *) "abcd";
+  hex_len = 3;
+  res = pr_str_hex2bin(p, hex, hex_len, &len);
+  ck_assert_msg(res == NULL, "Successfully unhexified '%s' unexpectedly", hex);
+  ck_assert_msg(errno == EINVAL, "Expected EINVAL (%d), got %s (%d)", EINVAL,
+    strerror(errno), errno);
 }
 END_TEST
 

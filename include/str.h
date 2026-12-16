@@ -94,7 +94,10 @@ char *pr_str_bin2hex(pool *p, const unsigned char *buf, size_t len, int flags);
 #define PR_STR_FL_HEX_USE_UC			0x0001
 #define PR_STR_FL_HEX_USE_LC			0x0002
 
-/* Decodes the given buffer of hex-encoded data into binary data. */
+/* Decodes the given buffer of hex-encoded data into binary data.  The
+ * hex_len must be an even number of characters; an odd-length buffer is
+ * rejected with EINVAL.
+ */
 unsigned char *pr_str_hex2bin(pool *p, const unsigned char *hex, size_t hex_len,
   size_t *len);
 

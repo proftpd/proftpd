@@ -612,6 +612,15 @@ unsigned char *pr_str_hex2bin(pool *p, const unsigned char *hex, size_t hex_len,
     return data;
   }
 
+  /* The loop below consumes two characters per decoded byte.  An odd-length
+   * string would thus read one character past the end of the given data, and
+   * write one byte past the end of the allocated data, so reject it here.
+   */
+  if (hex_len % 2 != 0) {
+    errno = EINVAL;
+    return NULL;
+  }
+
   data_len = hex_len / 2;
   data = palloc(p, data_len);
 
