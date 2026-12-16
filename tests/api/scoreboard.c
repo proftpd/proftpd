@@ -366,6 +366,61 @@ START_TEST (scoreboard_open_invalid_header_test) {
 }
 END_TEST
 
+START_TEST (scoreboard_open_truncated_header_test) {
+  int fd, res, xerrno;
+  pr_scoreboard_header_t sch;
+
+  res = mkdir(test_dir, 0775);
+  ck_assert_msg(res == 0, "Failed to create directory '%s': %s", test_dir,
+    strerror(errno));
+
+  res = chmod(test_dir, 0775);
+  ck_assert_msg(res == 0, "Failed to set perms on '%s': %s", test_dir,
+    strerror(errno));
+
+  (void) unlink(test_file);
+  res = pr_set_scoreboard(test_file);
+  ck_assert_msg(res == 0, "Failed to set scoreboard to '%s': %s", test_file,
+    strerror(errno));
+
+  fd = open(test_mutex, O_CREAT|O_RDWR, PR_SCOREBOARD_MODE);
+  ck_assert_msg(fd >= 0, "Failed to create '%s': %s", test_mutex,
+    strerror(errno));
+  (void) close(fd);
+
+  /* Header shorter than expected */
+  fd = open(test_file, O_CREAT|O_RDWR, PR_SCOREBOARD_MODE);
+  ck_assert_msg(fd >= 0, "Failed to create '%s': %s", test_file,
+    strerror(errno));
+
+  memset(&sch, 0, sizeof(sch));
+  sch.sch_magic = PR_SCOREBOARD_MAGIC;
+  sch.sch_version = PR_SCOREBOARD_VERSION;
+  (void) write(fd, &sch, sizeof(sch) / 2);
+  (void) close(fd);
+
+  /* A short read of the header is not an interrupted read, even if errno
+   * still holds EINTR from an earlier call.  Trace logging is turned off
+   * here, as in a daemon without a TraceLog, so that nothing resets errno
+   * before the header is read.
+   */
+  pr_trace_use_stderr(FALSE);
+
+  mark_point();
+  errno = EINTR;
+  res = pr_open_scoreboard(O_RDWR);
+  xerrno = errno;
+
+  pr_trace_use_stderr(TRUE);
+  ck_assert_msg(res == 0, "Failed to open scoreboard: %s", strerror(xerrno));
+
+  (void) pr_close_scoreboard(FALSE);
+  (void) unlink(test_file);
+  (void) unlink(test_mutex);
+  (void) rmdir(test_dir);
+}
+END_TEST
+
 START_TEST (scoreboard_lock_test) {
   int fd = -1, lock_type = -1, res;
 
@@ -1227,6 +1282,7 @@ Suite *tests_get_scoreboard_suite(void) {
   tcase_add_test(testcase, scoreboard_set_mutex_test);
   tcase_add_test(testcase, scoreboard_open_close_test);
   tcase_add_test(testcase, scoreboard_open_invalid_header_test);
+  tcase_add_test(testcase, scoreboard_open_truncated_header_test);
   tcase_add_test(testcase, scoreboard_lock_test);
   tcase_add_test(testcase, scoreboard_delete_test);
   tcase_add_test(testcase, scoreboard_restore_test);
