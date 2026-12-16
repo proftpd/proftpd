@@ -5575,8 +5575,8 @@ static int handle_hostcert(pool *p, struct sftp_cert *cert) {
       sftp_msg_write_data(&buf, &buflen, hostkey->ed25519_public_key,
         hostkey->ed25519_public_keylen, TRUE);
 
-      if (sftp_keys_compare_keys(tmp_pool, ptr, (bufsz - buflen),
-          cert->pubkey_data, cert->pubkey_datalen) == TRUE) {
+      if (sftp_keys_compare_keys(tmp_pool, cert->pubkey_data,
+          cert->pubkey_datalen, ptr, (bufsz - buflen)) == TRUE) {
         hostkey->cert = cert;
         pr_trace_msg(trace_channel, 17,
           "matching HostKey found for %s certificate", cert->pubkey_algo);
@@ -5599,8 +5599,8 @@ static int handle_hostcert(pool *p, struct sftp_cert *cert) {
       sftp_msg_write_data(&buf, &buflen, hostkey->ed448_public_key,
         hostkey->ed448_public_keylen, TRUE);
 
-      if (sftp_keys_compare_keys(tmp_pool, ptr, (bufsz - buflen),
-          cert->pubkey_data, cert->pubkey_datalen) == TRUE) {
+      if (sftp_keys_compare_keys(tmp_pool, cert->pubkey_data,
+          cert->pubkey_datalen, ptr, (bufsz - buflen)) == TRUE) {
         hostkey->cert = cert;
         pr_trace_msg(trace_channel, 17,
           "matching HostKey found for %s certificate", cert->pubkey_algo);
