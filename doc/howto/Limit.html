@@ -31,10 +31,10 @@ directories and files.
 <p>
 This also means that any configured <code>&lt;Limit&gt;</code> policy that
 appears to <i>grant</i> access to some files or directories, when the underlying
-filesystem permissions do not allow access, <em>do not override</em>.  Put
-another way, the underlying filesystem access <b>always wins</b>.  Any
-configured <code>&lt;Limit&gt;</code> policies <em>never</em> override the
-filesystem permissions.
+filesystem permissions do not allow access, <em>does not override</em> the
+filesystem permissions.  Put another way, the underlying filesystem access
+<b>always wins</b>.  Any configured <code>&lt;Limit&gt;</code> policies
+<em>never</em> override the filesystem permissions.
 
 <p>
 The <code>&lt;Limit&gt;</code> policies that ProFTPD supports are intended
@@ -48,7 +48,7 @@ committed to addressing such issues as they are encountered/found.
 <p>
 This philosophy also covers such directives as:
 <ul>
-  <li>a href="../modules/mod_xfer.html#AllowOverwrite"><code>AllowOverwrite</code></a>
+  <li><a href="../modules/mod_xfer.html#AllowOverwrite"><code>AllowOverwrite</code></a>
 </ul>
 
 <p>
