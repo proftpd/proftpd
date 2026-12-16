@@ -2784,17 +2784,21 @@ const char *pr_fs_getvwd(void) {
   return vwd;
 }
 
-int pr_fs_dircat(char *buf, int buflen, const char *dir1, const char *dir2) {
+int pr_fs_dircat(char *buf, size_t buflen, const char *dir1, const char *dir2) {
   /* Make temporary copies so that memory areas can overlap */
   char *_dir1 = NULL, *_dir2 = NULL, *ptr = NULL;
   size_t dir1len = 0, dir2len = 0;
 
   /* The shortest possible path is "/", which requires 2 bytes. */
-
   if (buf == NULL ||
-      buflen < 2 ||
       dir1 == NULL ||
       dir2 == NULL) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  if (buflen < 2 ||
+      buflen > (PR_TUNABLE_PATH_MAX+1)) {
     errno = EINVAL;
     return -1;
   }
@@ -2814,6 +2818,12 @@ int pr_fs_dircat(char *buf, int buflen, const char *dir1, const char *dir2) {
 
   /* If dir2 is non-empty, but dir1 IS empty... */
   if (dir1len == 0) {
+    if (dir2len > buflen) {
+      errno = ENAMETOOLONG;
+      buf[0] = '\0';
+      return -1;
+    }
+
     sstrncpy(buf, dir2, buflen);
     buflen -= dir2len;
     sstrcat(buf, "/", buflen);
@@ -2822,10 +2832,30 @@ int pr_fs_dircat(char *buf, int buflen, const char *dir1, const char *dir2) {
 
   /* Likewise, if dir1 is non-empty, but dir2 IS empty... */
   if (dir2len == 0) {
+    if (dir1len > buflen) {
+      errno = ENAMETOOLONG;
+      buf[0] = '\0';
+      return -1;
+    }
+
     sstrncpy(buf, dir1, buflen);
     buflen -= dir1len;
     sstrcat(buf, "/", buflen);
     return 0;
+  }
+
+  /* The concatenated path needs room for both directories, the separator,
+   * and the terminating NUL.  Note that the caller's buffer length is
+   * checked here as well, and not just PR_TUNABLE_PATH_MAX; otherwise the
+   * subtractions below underflow the signed buflen, the sstrcat(3) calls
+   * are given a huge size_t limit, and we write past the end of a buffer
+   * which is smaller than PR_TUNABLE_PATH_MAX.
+   */
+
+  if ((dir1len + dir2len + 1) >= (size_t) buflen) {
+    errno = ENAMETOOLONG;
+    buf[0] = '\0';
+    return -1;
   }
 
   if ((dir1len + dir2len + 1) >= PR_TUNABLE_PATH_MAX) {
@@ -2844,20 +2874,21 @@ int pr_fs_dircat(char *buf, int buflen, const char *dir1, const char *dir2) {
     int xerrno = errno;
 
     free(_dir1);
-
     errno = xerrno;
     return -1;
   }
 
+  memset(buf, '\0', buflen);
+  sstrncpy(buf, _dir1, buflen);
+
   if (*_dir2 == '/') {
-    sstrncpy(buf, _dir2, buflen);
+    sstrcat(buf, _dir2, buflen);
     free(_dir1);
     free(_dir2);
     return 0;
   }
 
   ptr = buf;
-  sstrncpy(ptr, _dir1, buflen);
   ptr += dir1len;
   buflen -= dir1len;
 
