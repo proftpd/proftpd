@@ -1544,6 +1544,14 @@ int pr_scoreboard_scrub(void) {
               "error scrubbing scoreboard entry: only wrote %d of %lu bytes",
               res, (unsigned long) sizeof(sce));
           }
+
+          break;
+        }
+
+        if (res != sizeof(sce)) {
+          /* We cannot write to the scoreboard; stop scrubbing it. */
+          unlock_entry(fd);
+          break;
         }
       }
 
