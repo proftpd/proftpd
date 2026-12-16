@@ -383,7 +383,7 @@ int sftp_auth_publickey(struct ssh2_packet *pkt, cmd_rec *pass_cmd,
     /* Make sure to allocate a buffer large enough to hold the publickey
      * signature and data we want to send back.
      */
-    bufsz2 = buflen2 = pubkey_len + 1024;
+    bufsz2 = buflen2 = pubkey_len + 2048;
     ptr2 = buf2 = sftp_msg_getbuf(pkt->pool, bufsz2);
 
     sftp_msg_write_data(&buf2, &buflen2, id, id_len, TRUE);

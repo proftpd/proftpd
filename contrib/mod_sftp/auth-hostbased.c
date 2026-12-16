@@ -251,7 +251,7 @@ int sftp_auth_hostbased(struct ssh2_packet *pkt, cmd_rec *pass_cmd,
   id_len = sftp_session_get_id(&id);
 
   /* XXX Is this buffer large enough?  Too large? */
-  bufsz2 = buflen2 = 2048;
+  bufsz2 = buflen2 = 8192;
   ptr2 = buf2 = sftp_msg_getbuf(pkt->pool, bufsz2);
 
   sftp_msg_write_data(&buf2, &buflen2, id, id_len, TRUE);
