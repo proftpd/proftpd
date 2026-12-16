@@ -201,6 +201,15 @@ static unsigned char *agent_request(pool *p, int fd, const char *path,
       return NULL;
     }
 
+    if (res == 0) {
+      pr_trace_msg(trace_channel, 3,
+        "SSH agent at '%s' closed connection after %lu of %lu bytes of "
+        "response payload", path, (unsigned long) buflen,
+        (unsigned long) *resplen);
+      errno = EIO;
+      return NULL;
+    }
+
     /* XXX Handle short reads? */
     buflen += res;
   }

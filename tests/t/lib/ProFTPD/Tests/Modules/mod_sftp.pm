@@ -142,6 +142,11 @@ my $TESTS = {
     test_class => [qw(bug forking ssh2)],
   },
 
+  ssh2_hostkey_agent_truncated_response => {
+    order => ++$order,
+    test_class => [qw(forking ssh2)],
+  },
+
   ssh2_ext_hostkey_ecdsa256 => {
     order => ++$order,
     test_class => [qw(forking ssh2)],
@@ -5778,6 +5783,148 @@ sub ssh2_hostkey_passphraseprovider_bug3851 {
 
   } else {
     eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub ssh2_hostkey_agent_truncated_response {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'sftp');
+
+  my $rsa_host_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/ssh_host_rsa_key');
+
+  require IO::Select;
+  require IO::Socket::INET;
+  require IO::Socket::UNIX;
+
+  # Our own SSH agent, which will close the connection in the middle of its
+  # response.
+  my $agent_path = File::Spec->rel2abs("$tmpdir/agent.sock");
+  my $agent = IO::Socket::UNIX->new(
+    Local => $agent_path,
+    Listen => 1,
+  );
+  unless ($agent) {
+    die("Can't listen on $agent_path: $!");
+  }
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'ssh2:20 sftp:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_sftp.c' => [
+        "SFTPEngine on",
+        "SFTPLog $setup->{log_file}",
+        "SFTPHostKey agent:$agent_path",
+        "SFTPHostKey $rsa_host_key",
+      ],
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $client = IO::Socket::INET->new(
+        PeerAddr => '127.0.0.1',
+        PeerPort => $port,
+        Proto => 'tcp',
+        Timeout => 5,
+      );
+      unless ($client) {
+        die("Can't connect to 127.0.0.1:$port: $!");
+      }
+
+      # The session asks our agent for its keys.  Announce a response of
+      # 100 bytes, but send only 10 of them, then close the connection.
+      my $sel = IO::Select->new($agent);
+      unless ($sel->can_read(10)) {
+        die("Server did not connect to the SSH agent");
+      }
+
+      my $agent_conn = $agent->accept();
+      unless ($agent_conn) {
+        die("Can't accept SSH agent connection: $!");
+      }
+
+      # Read the request: its length (4 bytes), and its type (1 byte).
+      my $req = '';
+      $sel = IO::Select->new($agent_conn);
+      while (length($req) < 5 &&
+             $sel->can_read(10)) {
+        my $buf;
+        last unless $agent_conn->sysread($buf, 5 - length($req));
+        $req .= $buf;
+      }
+
+      $agent_conn->syswrite(pack('N', 100) . ("\0" x 10));
+      $agent_conn->close();
+
+      # The session should give up on the agent, and use its other hostkey,
+      # rather than wait forever for the rest of the response.
+      $sel = IO::Select->new($client);
+      unless ($sel->can_read(10)) {
+        die("Server did not send its SSH version string");
+      }
+
+      my $banner;
+      $client->sysread($banner, 1024);
+      unless ($banner =~ /^SSH-2\.0-/) {
+        die("Unexpected data from server: '$banner'");
+      }
+
+      $client->close();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh, 30) };
     if ($@) {
       warn($@);
       exit 1;
