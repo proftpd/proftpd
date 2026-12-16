@@ -1981,6 +1981,46 @@ START_TEST (netio_write_async_test) {
 }
 END_TEST
 
+START_TEST (netio_write_xfer_aborted_test) {
+  int fd, res;
+  char *buf;
+  pr_netio_t *netio;
+  pr_netio_stream_t *nstrm;
+
+  netio = pr_alloc_netio2(p, NULL, "testsuite");
+  netio->poll = netio_poll_cb;
+  netio->write = netio_write_cb;
+
+  res = pr_register_netio(netio, PR_NETIO_STRM_DATA);
+  ck_assert_msg(res == 0, "Failed to register custom data NetIO: %s",
+    strerror(errno));
+
+  fd = devnull_fd();
+  ck_assert_msg(fd >= 0, "Failed to open /dev/null: %s", strerror(errno));
+
+  nstrm = pr_netio_open(p, PR_NETIO_STRM_DATA, fd, PR_NETIO_IO_WR);
+  ck_assert_msg(nstrm != NULL, "Failed to open data stream on fd %d: %s", fd,
+    strerror(errno));
+
+  /* Once the transfer has been aborted, nothing is written to the data
+   * stream; make sure that we fail, rather than loop forever.
+   */
+  session.sf_flags |= SF_ABORT;
+
+  mark_point();
+  buf = "Hello, World!\n";
+  res = pr_netio_write(nstrm, buf, strlen(buf));
+  ck_assert_msg(res == -2, "Expected -2, got %d", res);
+  ck_assert_msg(errno == ECONNABORTED,
+    "Expected ECONNABORTED (%d), got %s (%d)", ECONNABORTED, strerror(errno),
+    errno);
+
+  session.sf_flags &= ~SF_ABORT;
+  pr_netio_close(nstrm);
+  pr_unregister_netio(PR_NETIO_STRM_DATA);
+}
+END_TEST
+
 static int netio_print_to_stream(int strm_type, int use_async) {
   int fd = 2, res;
   char *buf;
@@ -2545,6 +2585,7 @@ Suite *tests_get_netio_suite(void) {
   tcase_add_test(testcase, netio_gets_test);
   tcase_add_test(testcase, netio_write_test);
   tcase_add_test(testcase, netio_write_async_test);
+  tcase_add_test(testcase, netio_write_xfer_aborted_test);
   tcase_add_test(testcase, netio_printf_test);
   tcase_add_test(testcase, netio_printf_async_test);
   tcase_add_test(testcase, netio_abort_test);

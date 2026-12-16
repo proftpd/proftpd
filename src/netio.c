@@ -1143,7 +1143,11 @@ int pr_netio_write(pr_netio_stream_t *nstrm, char *buf, size_t buflen) {
 
             case PR_NETIO_STRM_DATA:
               if (XFER_ABORTED) {
-                break;
+                /* Nothing will be written; treat this the same as an
+                 * aborted stream, rather than looping without progress.
+                 */
+                errno = ECONNABORTED;
+                return -2;
               }
 
               if (data_netio != NULL) {
