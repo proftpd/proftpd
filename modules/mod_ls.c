@@ -95,6 +95,17 @@ static struct list_limit_rec list_ndepth;
 static struct list_limit_rec list_ndirs;
 static struct list_limit_rec list_nfiles;
 
+/* Directories currently being listed by a recursive (-R) listing, used for
+ * detecting symlink cycles.
+ */
+struct list_dir_rec {
+  dev_t dev;
+  ino_t ino;
+  struct list_dir_rec *parent;
+};
+
+static struct list_dir_rec *list_dirs = NULL;
+
 /* ls options */
 static int
     opt_1 = 0,
@@ -1481,6 +1492,7 @@ static int listdir(cmd_rec *cmd, pool *workp, const char *resp_code,
   char **dir;
   int dest_workp = 0;
   register unsigned int i = 0;
+  struct list_dir_rec dir_rec;
 
   if (list_ndepth.curr && list_ndepth.max &&
       list_ndepth.curr >= list_ndepth.max) {
@@ -1505,6 +1517,33 @@ static int listdir(cmd_rec *cmd, pool *workp, const char *resp_code,
 
     return 1;
   }
+
+  memset(&dir_rec, 0, sizeof(dir_rec));
+  if (opt_R) {
+    struct stat st;
+
+    /* Do not list a directory which we are already listing, e.g. because of
+     * a symlink pointing to one of its parent directories; that would recurse
+     * forever.
+     */
+    if (pr_fsio_stat(".", &st) == 0) {
+      struct list_dir_rec *ancestor;
+
+      for (ancestor = list_dirs; ancestor != NULL;
+           ancestor = ancestor->parent) {
+        if (ancestor->dev == st.st_dev &&
+            ancestor->ino == st.st_ino) {
+          pr_log_debug(DEBUG8, "not listing already-listed directory '%s'",
+            name);
+          return 0;
+        }
+      }
+
+      dir_rec.dev = st.st_dev;
+      dir_rec.ino = st.st_ino;
+    }
+  }
+
   list_ndirs.curr++;
 
   if (XFER_ABORTED) {
@@ -1660,9 +1699,14 @@ static int listdir(cmd_rec *cmd, pool *workp, const char *resp_code,
           return -1;
         }
 
+        dir_rec.parent = list_dirs;
+        list_dirs = &dir_rec;
+
         list_ndepth.curr++;
         res = listdir(cmd, workp, resp_code, subdir);
         list_ndepth.curr--;
+
+        list_dirs = dir_rec.parent;
         pop_cwd(cwd_buf, &symhold);
 
         if (res > 0) {
