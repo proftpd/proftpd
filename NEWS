@@ -15,7 +15,7 @@
   where `N' is the issue number.
 -----------------------------------------------------------------------------
 
-1.3.10rc7
+1.3.10rc7 - Released 16-Dec-2026
 --------------------------------
 - Issue 2425 - Mark distributed files with copyright/license statements that
   are SPDX compliant.
