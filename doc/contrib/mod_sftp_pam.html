@@ -165,9 +165,24 @@ service name as the <code>mod_auth_pam</code> module; this allows you to have
 different PAM configurations for FTP versus SSH2 logins.
 
 <p>
+<b>Logging</b><br>
+The <code>mod_sftp_pam</code> module supports <a href="../howto/Tracing.html">trace logging</a> for debugging purposes, via module-specific log channels:
+<ul>
+  <li>ssh2.pam
+</ul>
+Thus for trace logging, to aid in debugging, you would use the following in
+your <code>proftpd.conf</code>:
+<pre>
+  TraceLog /path/to/trace.log
+  Trace ssh2.pam:20
+</pre>
+This trace logging can generate large files; it is intended for debugging
+use only, and should be removed from any production configuration.
+
+<p>
 <hr>
 <font size=2><b><i>
-&copy; Copyright 2008-2013 TJ Saunders<br>
+&copy; Copyright 2008-2026 TJ Saunders<br>
  All Rights Reserved<br>
 </i></b></font>
 <hr>
