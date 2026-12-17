@@ -7,7 +7,7 @@
 [![CodeQL Analysis](https://github.com/proftpd/proftpd/actions/workflows/codeql.yml/badge.svg)](https://github.com/proftpd/proftpd/actions/workflows/codeql.yml)
 [![SPDX Compliance](https://github.com/proftpd/proftpd/actions/workflows/spdx.yml/badge.svg)](https://github.com/proftpd/proftpd/actions/workflows/spdx.yml)
 [![Coverity Scan Status](https://scan.coverity.com/projects/198/badge.svg)](https://scan.coverity.com/projects/proftpd)
-[![Release](https://img.shields.io/badge/release-1.3.10rc7-brightgreen)](https://github.com/proftpd/proftpd/releases/latest)
+[![Release](https://img.shields.io/badge/release-1.3.10rc8-brightgreen)](https://github.com/proftpd/proftpd/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL-brightgreen.svg)](https://img.shields.io/badge/license-GPL-brightgreen.svg)
 
 ## Introduction
