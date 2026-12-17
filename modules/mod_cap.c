@@ -74,7 +74,8 @@ static unsigned char use_capabilities = TRUE;
 #define CAP_USE_FSETID		0x0040
 
 /* CAP_SETUID is enabled by default. */
-static unsigned int cap_flags = CAP_USE_SETUID;
+#define CAP_DEFAULT_FLAGS	CAP_USE_SETUID
+static unsigned int cap_flags = CAP_DEFAULT_FLAGS;
 
 module cap_module;
 
@@ -580,7 +581,7 @@ static void cap_sess_reinit_ev(const void *event_data, void *user_data) {
 
   have_capabilities = FALSE;
   use_capabilities = TRUE;
-  cap_flags = 0;
+  cap_flags = CAP_DEFAULT_FLAGS;
 
   res = cap_sess_init();
   if (res < 0) {
