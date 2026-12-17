@@ -108,7 +108,7 @@ static char *sftppam_user = NULL;
 static size_t sftppam_userlen = 0;
 static char sftppam_tty[32];
 
-static const char *trace_channel = "ssh2";
+static const char *trace_channel = "ssh2.pam";
 
 static void sftppam_free_resps(struct pam_response *resps, unsigned int count) {
   register unsigned int i;
@@ -402,11 +402,19 @@ static int sftppam_driver_open(sftp_kbdint_driver_t *driver, const char *user) {
   }
 
   pr_trace_msg(trace_channel, 9, "setting PAM_RUSER to '%s'", sftppam_user);
-  pam_set_item(sftppam_pamh, PAM_RUSER, sftppam_user);
+  res = pam_set_item(sftppam_pamh, PAM_RUSER, sftppam_user);
+  if (res != PAM_SUCCESS) {
+    pr_trace_msg(trace_channel, 1, "pam_set_item() error for PAM_RUSER: %s",
+      pam_strerror(sftppam_pamh, res));
+  }
 
   pr_trace_msg(trace_channel, 9, "setting PAM_RHOST to '%s'",
     session.c->remote_name);
-  pam_set_item(sftppam_pamh, PAM_RHOST, session.c->remote_name);
+  res = pam_set_item(sftppam_pamh, PAM_RHOST, session.c->remote_name);
+  if (res != PAM_SUCCESS) {
+    pr_trace_msg(trace_channel, 1, "pam_set_item() error for PAM_RHOST: %s",
+      pam_strerror(sftppam_pamh, res));
+  }
 
   if (!(sftppam_opts & SFTP_PAM_OPT_NO_TTY)) {
     memset(sftppam_tty, '\0', sizeof(sftppam_tty));
@@ -415,7 +423,11 @@ static int sftppam_driver_open(sftp_kbdint_driver_t *driver, const char *user) {
     sftppam_tty[sizeof(sftppam_tty)-1] = '\0';
 
     pr_trace_msg(trace_channel, 9, "setting PAM_TTY to '%s'", sftppam_tty);
-    pam_set_item(sftppam_pamh, PAM_TTY, sftppam_tty);
+    res = pam_set_item(sftppam_pamh, PAM_TTY, sftppam_tty);
+    if (res != PAM_SUCCESS) {
+      pr_trace_msg(trace_channel, 1, "pam_set_item() error for PAM_TTY: %s",
+        pam_strerror(sftppam_pamh, res));
+    }
   }
 
   PRIVS_RELINQUISH
@@ -584,8 +596,18 @@ static int sftppam_driver_authenticate(sftp_kbdint_driver_t *driver,
   /* XXX Not sure why these platforms have different treatment...? */
 #if defined(SOLARIS2) || defined(HPUX10) || defined(HPUX11)
   res = pam_close_session(sftppam_pamh, 0);
+  if (res != PAM_SUCCESS) {
+    pr_trace_msg(trace_channel, 1, "error closing PAM session: %s",
+      pam_strerror(sftppam_pamh, res));
+  }
+
   if (sftppam_pamh != NULL) {
-    pam_end(sftppam_pamh, PAM_SUCCESS);
+    res = pam_end(sftppam_pamh, PAM_SUCCESS);
+    if (res != PAM_SUCCESS) {
+      pr_trace_msg(trace_channel, 1, "error freeing PAM handle: %s",
+        pam_strerror(sftppam_pamh, res));
+    }
+
     sftppam_pamh = NULL;
   }
 #endif /* Solaris, HPUX 10, HPUX 11 */
