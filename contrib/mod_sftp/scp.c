@@ -1005,7 +1005,7 @@ static int recv_finfo(pool *p, uint32_t channel_id, struct scp_path *sp,
     parent_sp->perms = sp->perms;
     parent_sp->parent_dir = sp->parent_dir;
 
-    /* Reset sp, for re-use for the next file coming in. */
+    /* Reset sp, for reuse for the next file coming in. */
     reset_path(sp);
 
     /* Adjust sp->path to account for the directory we just received; the
