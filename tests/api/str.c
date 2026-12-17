@@ -1392,25 +1392,30 @@ START_TEST (hex2bin_test) {
   const unsigned char *hex;
   size_t expected_len, hex_len, len;
 
+  mark_point();
   res = pr_str_hex2bin(NULL, NULL, 0, NULL);
   ck_assert_msg(res == NULL, "Failed to handle null arguments");
   ck_assert_msg(errno == EINVAL, "Expected EINVAL (%d), got %s (%d)", EINVAL,
     strerror(errno), errno);
 
+  mark_point();
   res = pr_str_hex2bin(p, NULL, 0, 0);
   ck_assert_msg(res == NULL, "Failed to handle null data argument");
   ck_assert_msg(errno == EINVAL, "Expected EINVAL (%d), got %s (%d)", EINVAL,
     strerror(errno), errno);
 
   /* Empty string. */
+  mark_point();
   hex = (const unsigned char *) "";
   hex_len = strlen((char *) hex);
   expected = (unsigned char *) "";
   res = pr_str_hex2bin(p, hex, hex_len, &len);
-  ck_assert_msg(res != NULL, "Failed to unhexify '%s': %s", hex, strerror(errno));
+  ck_assert_msg(res != NULL, "Failed to unhexify '%s': %s", hex,
+    strerror(errno));
   ck_assert_msg(strcmp((const char *) res, (const char *) expected) == 0,
     "Expected '%s', got '%s'", expected, res);
 
+  mark_point();
   hex = (const unsigned char *) "112233";
   hex_len = strlen((char *) hex);
   expected_len = 3;
@@ -1420,13 +1425,15 @@ START_TEST (hex2bin_test) {
   expected[2] = 51;
 
   res = pr_str_hex2bin(p, (const unsigned char *) hex, hex_len, &len);
-  ck_assert_msg(res != NULL, "Failed to unhexify '%s': %s", hex, strerror(errno));
+  ck_assert_msg(res != NULL, "Failed to unhexify '%s': %s", hex,
+    strerror(errno));
   ck_assert_msg(len == expected_len, "Expected len %lu, got %lu",
     (unsigned long) expected_len, (unsigned long) len);
   ck_assert_msg(memcmp(res, expected, len) == 0,
     "Did not receive expected unhexified data");
 
   /* lowercase */
+  mark_point();
   hex = (const unsigned char *) "666f6f626172";
   hex_len = strlen((char *) hex);
   expected_len = 6;
@@ -1439,30 +1446,71 @@ START_TEST (hex2bin_test) {
   expected[5] = 'r';
 
   res = pr_str_hex2bin(p, (const unsigned char *) hex, hex_len, &len);
-  ck_assert_msg(res != NULL, "Failed to unhexify '%s': %s", hex, strerror(errno));
+  ck_assert_msg(res != NULL, "Failed to unhexify '%s': %s", hex,
+    strerror(errno));
   ck_assert_msg(len == expected_len, "Expected len %lu, got %lu",
     (unsigned long) expected_len, (unsigned long) len);
   ck_assert_msg(memcmp(res, expected, len) == 0,
     "Did not receive expected unhexified data");
 
-  /* uppercase */
+  /* Uppercase */
+  mark_point();
   hex = (const unsigned char *) "666F6F626172";
   hex_len = strlen((char *) hex);
 
   res = pr_str_hex2bin(p, (const unsigned char *) hex, hex_len, &len);
-  ck_assert_msg(res != NULL, "Failed to unhexify '%s': %s", hex, strerror(errno));
+  ck_assert_msg(res != NULL, "Failed to unhexify '%s': %s", hex,
+    strerror(errno));
   ck_assert_msg(len == expected_len, "Expected len %lu, got %lu",
     (unsigned long) expected_len, (unsigned long) len);
   ck_assert_msg(memcmp(res, expected, len) == 0,
     "Did not receive expected unhexified data");
 
   /* Handle known not-hex data properly. */
+  mark_point();
   hex = (const unsigned char *) "Hello, World!\n";
   hex_len = strlen((char *) hex);
   res = pr_str_hex2bin(p, hex, hex_len, &len);
   ck_assert_msg(res == NULL, "Successfully unhexified '%s' unexpectedly", hex);
   ck_assert_msg(errno == ERANGE, "Expected ERANGE (%d), got %s (%d)", ERANGE,
     strerror(errno), errno);
+
+  /* Handle odd-length data properly. */
+  mark_point();
+  hex = (const unsigned char *) "1666F";
+  hex_len = strlen((char *) hex);
+  expected_len = 3;
+  expected = palloc(p, expected_len);
+  expected[0] = 1;
+  expected[1] = 'f';
+  expected[2] = 'o';
+
+  res = pr_str_hex2bin(p, hex, hex_len, &len);
+  ck_assert_msg(res != NULL, "Failed to unhexify '%s': %s", hex,
+    strerror(errno));
+  ck_assert_msg(len == expected_len, "Expected len %lu, got %lu",
+    (unsigned long) expected_len, (unsigned long) len);
+  ck_assert_msg(memcmp(res, expected, len) == 0,
+    "Did not receive expected unhexified data");
+
+  /* Same, but where the character past the end of the data is itself a valid
+   * hex character.
+   */
+  mark_point();
+  hex = (const unsigned char *) "abcd";
+  hex_len = 3;
+  expected_len = 2;
+  expected = palloc(p, expected_len);
+  expected[0] = 10;
+  expected[1] = 188;
+
+  res = pr_str_hex2bin(p, hex, hex_len, &len);
+  ck_assert_msg(res != NULL, "Failed to unhexify '%s': %s", hex,
+    strerror(errno));
+  ck_assert_msg(len == expected_len, "Expected len %lu, got %lu",
+    (unsigned long) expected_len, (unsigned long) len);
+  ck_assert_msg(memcmp(res, expected, len) == 0,
+    "Did not receive expected unhexified data: [%d, %d]", res[0], res[1]);
 }
 END_TEST
 

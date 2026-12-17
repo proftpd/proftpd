@@ -593,7 +593,7 @@ static int c2h(char c, unsigned char *h) {
 
 unsigned char *pr_str_hex2bin(pool *p, const unsigned char *hex, size_t hex_len,
     size_t *len) {
-  register unsigned int i, j;
+  register unsigned int i = 0, j = 0;
   unsigned char *data;
   size_t data_len;
 
@@ -612,10 +612,22 @@ unsigned char *pr_str_hex2bin(pool *p, const unsigned char *hex, size_t hex_len,
     return data;
   }
 
-  data_len = hex_len / 2;
-  data = palloc(p, data_len);
+  data_len = (hex_len + 1) / 2;
+  data = pcalloc(p, data_len);
 
-  for (i = 0, j = 0; i < hex_len; i += 2) {
+  /* If we have an odd number of hex characters, pad with a leading zero. */
+  if (hex_len % 2 != 0) {
+    unsigned char v1;
+
+    if (c2h(hex[i++], &v1) == FALSE) {
+      errno = ERANGE;
+      return NULL;
+    }
+
+    data[j++] = v1;
+  }
+
+  for (; i < hex_len; i += 2) {
     unsigned char v1, v2;
 
     if (c2h(hex[i], &v1) == FALSE) {
