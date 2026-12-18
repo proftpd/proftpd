@@ -9025,7 +9025,6 @@ static int tls_connect(conn_t *conn) {
 
     if (tls_handshake_timed_out) {
       tls_log("TLS negotiation timed out (%u seconds)", tls_handshake_timeout);
-      tls_end_sess(ssl, conn, 0);
       return -4;
     }
 
@@ -9084,8 +9083,6 @@ static int tls_connect(conn_t *conn) {
     }
 
     pr_event_generate("mod_tls.data-handshake-failed", &errcode);
-
-    tls_end_sess(ssl, conn, 0);
     return -3;
   }
 
@@ -9154,7 +9151,6 @@ static int tls_connect(conn_t *conn) {
   }
 
   if (tls_check_server_cert(ssl, conn) < 0) {
-    tls_end_sess(ssl, conn, 0);
     return -1;
   }
 
