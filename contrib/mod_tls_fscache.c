@@ -221,8 +221,11 @@ static int ocsp_cache_add(tls_ocsp_cache_t *cache, const char *fingerprint,
   pr_trace_msg(trace_channel, 9, "adding OCSP response to fscache cache %p",
     cache);
 
-  ptr = resp_der;
-  resp_derlen = i2d_OCSP_RESPONSE(resp, &ptr);
+  /* First we need to find out how much space is needed for the serialized
+   * OCSP response data.  There is no known maximum size for OCSP response
+   * data for imposing a limit.
+   */
+  resp_derlen = i2d_OCSP_RESPONSE(resp, NULL);
   if (resp_derlen <= 0) {
     pr_trace_msg(trace_channel, 1,
       "error DER-encoding OCSP response: %s", fscache_get_errors());
@@ -249,7 +252,11 @@ static int ocsp_cache_add(tls_ocsp_cache_t *cache, const char *fingerprint,
   }
 
   pr_trace_msg(trace_channel, 15,
-    "writing OCSP response to temporary file '%s'", tmpl);
+    "writing OCSP response (%lu bytes) to temporary file '%s'",
+    (unsigned long) resp_derlen, tmpl);
+
+  ptr = resp_der = palloc(tmp_pool, resp_derlen);
+  i2d_OCSP_RESPONSE(resp, &ptr);
 
   res = write(fd, resp_der, resp_derlen);
   if (res != resp_derlen) {
