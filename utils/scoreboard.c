@@ -383,6 +383,14 @@ int util_scoreboard_scrub(int verbose) {
           fprintf(stdout, "error scrubbing scoreboard: %s",
             strerror(errno));
         }
+
+        res = -1;
+        break;
+      }
+
+      if (res < 0) {
+        /* We cannot write to the scoreboard; stop scrubbing it. */
+        break;
       }
     }
 

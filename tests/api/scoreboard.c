@@ -679,6 +679,82 @@ START_TEST (scoreboard_scrub_test) {
 }
 END_TEST
 
+START_TEST (scoreboard_scrub_write_error_test) {
+  int fd, res, xerrno;
+  pid_t pid;
+  pr_scoreboard_entry_t sce;
+  struct rlimit rlim, prev_rlim;
+
+  res = mkdir(test_dir, 0775);
+  ck_assert_msg(res == 0, "Failed to create directory '%s': %s", test_dir,
+    strerror(errno));
+
+  res = chmod(test_dir, 0775);
+  ck_assert_msg(res == 0, "Failed to set perms on '%s' to 0775': %s", test_dir,
+    strerror(errno));
+
+  res = pr_set_scoreboard(test_file);
+  ck_assert_msg(res == 0, "Failed to set scoreboard to '%s': %s", test_file,
+    strerror(errno));
+
+  res = pr_open_scoreboard(O_RDWR);
+  ck_assert_msg(res == 0, "Failed to open scoreboard: %s", strerror(errno));
+
+  /* Add an entry for a process which no longer exists, for the scrubbing to
+   * erase.
+   */
+  pid = fork();
+  ck_assert_msg(pid >= 0, "Failed to fork: %s", strerror(errno));
+  if (pid == 0) {
+    _exit(0);
+  }
+
+  (void) waitpid(pid, NULL, 0);
+
+  memset(&sce, 0, sizeof(sce));
+  sce.sce_pid = pid;
+
+  fd = open(test_file, O_WRONLY|O_APPEND);
+  ck_assert_msg(fd >= 0, "Failed to open '%s': %s", test_file,
+    strerror(errno));
+  res = write(fd, &sce, sizeof(sce));
+  ck_assert_msg(res == (int) sizeof(sce), "Failed to write entry: %s",
+    strerror(errno));
+  (void) close(fd);
+
+  /* Make writing past the scoreboard header fail (with EFBIG), so that the
+   * entry cannot be erased.  Note that the check assertions write to a file
+   * as well, so none are used while the lower limit is in effect.
+   */
+  res = getrlimit(RLIMIT_FSIZE, &prev_rlim);
+  ck_assert_msg(res == 0, "Failed to get RLIMIT_FSIZE: %s", strerror(errno));
+
+  rlim = prev_rlim;
+  rlim.rlim_cur = sizeof(pr_scoreboard_header_t);
+  (void) signal(SIGXFSZ, SIG_IGN);
+
+  mark_point();
+  res = setrlimit(RLIMIT_FSIZE, &rlim);
+  if (res == 0) {
+    res = pr_scoreboard_scrub();
+    xerrno = errno;
+
+    (void) setrlimit(RLIMIT_FSIZE, &prev_rlim);
+
+  } else {
+    xerrno = errno;
+  }
+
+  (void) signal(SIGXFSZ, SIG_DFL);
+  ck_assert_msg(res == 0, "Failed to scrub scoreboard: %s", strerror(xerrno));
+
+  (void) pr_close_scoreboard(FALSE);
+  (void) unlink(test_mutex);
+  (void) unlink(test_file);
+  (void) rmdir(test_dir);
+}
+END_TEST
+
 START_TEST (scoreboard_get_daemon_pid_test) {
   int res;
   pid_t daemon_pid;
@@ -1298,6 +1374,7 @@ Suite *tests_get_scoreboard_suite(void) {
   tcase_add_test(testcase, scoreboard_restore_test);
   tcase_add_test(testcase, scoreboard_rewind_test);
   tcase_add_test(testcase, scoreboard_scrub_test);
+  tcase_add_test(testcase, scoreboard_scrub_write_error_test);
   tcase_add_test(testcase, scoreboard_get_daemon_pid_test);
   tcase_add_test(testcase, scoreboard_get_daemon_uptime_test);
   tcase_add_test(testcase, scoreboard_entry_add_test);
