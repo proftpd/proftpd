@@ -71,15 +71,22 @@ static char *handle_score_str(const char *fmt, va_list cmdap) {
 }
 
 static int read_scoreboard_header(pr_scoreboard_header_t *sch) {
-  int res = 0;
+  int res = 0, xerrno = 0;
 
-  pr_trace_msg(trace_channel, 7, "reading scoreboard header");
+  pr_trace_msg(trace_channel, 7, "%s", "reading scoreboard header");
 
   /* NOTE: reading a struct from a file using read(2) -- bad (in general).
    * Better would be to use readv(2).  Should also handle short-reads here.
    */
-  while ((res = read(scoreboard_fd, sch, sizeof(pr_scoreboard_header_t))) !=
-      sizeof(pr_scoreboard_header_t)) {
+  res = read(scoreboard_fd, sch, sizeof(pr_scoreboard_header_t));
+  xerrno = errno;
+
+  while (res != sizeof(pr_scoreboard_header_t)) {
+    if (res < 0 ) {
+      errno = xerrno;
+      return -1;
+    }
+
     if (res == 0) {
       errno = EIO;
       return -1;
@@ -93,9 +100,13 @@ static int read_scoreboard_header(pr_scoreboard_header_t *sch) {
 
     if (errno == EINTR) {
       pr_signals_handle();
+
+      res = read(scoreboard_fd, sch, sizeof(pr_scoreboard_header_t));
+      xerrno = errno;
       continue;
     }
 
+    errno = xerrno;
     return -1;
   }
 
