@@ -263,7 +263,8 @@ START_TEST (scoreboard_open_close_test) {
    * opener.
    */
   res = pr_open_scoreboard(O_RDWR);
-  ck_assert_msg(res == 0, "Failed to open scoreboard again: %s", strerror(errno));
+  ck_assert_msg(res == 0, "Failed to open scoreboard again: %s",
+    strerror(errno));
 
   /* Now that we have a scoreboard, try opening it again using O_RDONLY. */
   mark_point();
@@ -381,7 +382,8 @@ START_TEST (scoreboard_lock_test) {
     strerror(errno), errno);
 
   fd = open(test_file2, O_CREAT|O_EXCL|O_RDWR, S_IRUSR|S_IWUSR);
-  ck_assert_msg(fd >= 0, "Failed to open '%s': %s", test_file2, strerror(errno));
+  ck_assert_msg(fd >= 0, "Failed to open '%s': %s", test_file2,
+    strerror(errno));
 
   res = pr_lock_scoreboard(fd, lock_type);
   ck_assert_msg(res == 0, "Failed to lock fd %d: %s", fd, strerror(errno));
@@ -491,11 +493,13 @@ START_TEST (scoreboard_restore_test) {
   mark_point();
   path = pr_get_scoreboard();
   res = pr_set_scoreboard("none");
-  ck_assert_msg(res == 0, "Failed to disable scoreboarding: %s", strerror(errno));
+  ck_assert_msg(res == 0, "Failed to disable scoreboarding: %s",
+    strerror(errno));
   res = pr_restore_scoreboard();
   ck_assert_msg(res == 0, "Failed to restore scoreboard: %s", strerror(errno));
   res = pr_set_scoreboard(path);
-  ck_assert_msg(res == 0, "Failed to enable scoreboarding: %s", strerror(errno));
+  ck_assert_msg(res == 0, "Failed to enable scoreboarding: %s",
+    strerror(errno));
 
   (void) unlink(test_mutex);
   (void) unlink(test_file);
@@ -534,11 +538,13 @@ START_TEST (scoreboard_rewind_test) {
   mark_point();
   path = pr_get_scoreboard();
   res = pr_set_scoreboard("none");
-  ck_assert_msg(res == 0, "Failed to disable scoreboarding: %s", strerror(errno));
+  ck_assert_msg(res == 0, "Failed to disable scoreboarding: %s",
+    strerror(errno));
   res = pr_rewind_scoreboard();
   ck_assert_msg(res == 0, "Failed to rewind scoreboard: %s", strerror(errno));
   res = pr_set_scoreboard(path);
-  ck_assert_msg(res == 0, "Failed to enable scoreboarding: %s", strerror(errno));
+  ck_assert_msg(res == 0, "Failed to enable scoreboarding: %s",
+    strerror(errno));
 
   (void) unlink(test_mutex);
   (void) unlink(test_file);
@@ -971,7 +977,8 @@ START_TEST (scoreboard_entry_update_test) {
 
   val = "user";
   res = pr_scoreboard_entry_update(pid, PR_SCORE_USER, val, NULL);
-  ck_assert_msg(res == 0, "Failed to update PR_SCORE_USER: %s", strerror(errno));
+  ck_assert_msg(res == 0, "Failed to update PR_SCORE_USER: %s",
+    strerror(errno));
 
   addr = pr_netaddr_get_addr(p, "127.0.0.1", NULL);
   ck_assert_msg(addr != NULL, "Failed to resolve '127.0.0.1': %s",
@@ -988,7 +995,8 @@ START_TEST (scoreboard_entry_update_test) {
 
   val = "session_class";
   res = pr_scoreboard_entry_update(pid, PR_SCORE_CLASS, val, NULL);
-  ck_assert_msg(res == 0, "Failed to update PR_SCORE_CLASS: %s", strerror(errno));
+  ck_assert_msg(res == 0, "Failed to update PR_SCORE_CLASS: %s",
+    strerror(errno));
 
   val = "USER";
   res = pr_scoreboard_entry_update(pid, PR_SCORE_CMD, "%s", val, NULL, NULL);
@@ -1080,7 +1088,8 @@ START_TEST (scoreboard_entry_kill_test) {
 
   mark_point();
   res = pr_set_scoreboard("none");
-  ck_assert_msg(res == 0, "Failed to disable scoreboarding: %s", strerror(errno));
+  ck_assert_msg(res == 0, "Failed to disable scoreboarding: %s",
+    strerror(errno));
   sce.sce_pid = getpid();
   res = pr_scoreboard_entry_kill(&sce, 0);
   ck_assert_msg(res == 0, "Failed to send signal: %s", strerror(errno));
@@ -1102,7 +1111,8 @@ START_TEST (scoreboard_entry_lock_test) {
     strerror(errno), errno);
 
   fd = open(test_file2, O_CREAT|O_EXCL|O_RDWR, S_IRUSR|S_IWUSR);
-  ck_assert_msg(fd >= 0, "Failed to open '%s': %s", test_file2, strerror(errno));
+  ck_assert_msg(fd >= 0, "Failed to open '%s': %s", test_file2,
+    strerror(errno));
 
   res = pr_scoreboard_entry_lock(fd, lock_type);
   ck_assert_msg(res == 0, "Failed to lock fd %d: %s", fd, strerror(errno));
