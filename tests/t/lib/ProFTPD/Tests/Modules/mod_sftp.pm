@@ -5809,8 +5809,8 @@ sub ssh2_hostkey_agent_truncated_response {
   require IO::Socket::INET;
   require IO::Socket::UNIX;
 
-  # Our own SSH agent, which will close the connection in the middle of its
-  # response.
+  # Our own stub SSH agent, which will close the connection in the middle of
+  # its response.
   my $agent_path = File::Spec->rel2abs("$tmpdir/agent.sock");
   my $agent = IO::Socket::UNIX->new(
     Local => $agent_path,
@@ -5866,6 +5866,7 @@ sub ssh2_hostkey_agent_truncated_response {
       # Allow for server startup
       sleep(1);
 
+      # We use a normal TCP client here to allow for the agent shenanigans.
       my $client = IO::Socket::INET->new(
         PeerAddr => '127.0.0.1',
         PeerPort => $port,
@@ -5878,6 +5879,7 @@ sub ssh2_hostkey_agent_truncated_response {
 
       # The session asks our agent for its keys.  Announce a response of
       # 100 bytes, but send only 10 of them, then close the connection.
+
       my $sel = IO::Select->new($agent);
       unless ($sel->can_read(10)) {
         die("Server did not connect to the SSH agent");
@@ -5903,6 +5905,7 @@ sub ssh2_hostkey_agent_truncated_response {
 
       # The session should give up on the agent, and use its other hostkey,
       # rather than wait forever for the rest of the response.
+
       $sel = IO::Select->new($client);
       unless ($sel->can_read(10)) {
         die("Server did not send its SSH version string");

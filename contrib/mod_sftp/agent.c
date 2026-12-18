@@ -268,12 +268,17 @@ int sftp_agent_get_keys(pool *p, const char *agent_path,
   uint32_t buflen, key_count, reqlen, reqsz, resplen;
   char resp_status;
 
+  pr_trace_msg(trace_channel, 17, "connecting to SSH agent at '%s'",
+    agent_path);
   fd = agent_connect(agent_path);
   if (fd < 0) {
     return -1;
   }
 
   /* Write out the request for the identities (i.e. the public keys). */
+
+  pr_trace_msg(trace_channel, 17,
+    "requesting identities known to SSH agent at fd %d", fd);
 
   reqsz = buflen = 64;
   req = buf = palloc(p, reqsz);
@@ -284,6 +289,10 @@ int sftp_agent_get_keys(pool *p, const char *agent_path,
   resp = agent_request(p, fd, agent_path, req, reqlen, &resplen);
   if (resp == NULL) {
     int xerrno = errno;
+
+    pr_trace_msg(trace_channel, 3,
+      "error requesting identities from SSH agent at fd %d: %s", fd,
+      strerror(xerrno));
 
     (void) close(fd);
     errno = xerrno;
