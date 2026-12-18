@@ -78,9 +78,15 @@ static int read_scoreboard_header(pr_scoreboard_header_t *sch) {
   /* NOTE: reading a struct from a file using read(2) -- bad (in general).
    * Better would be to use readv(2).  Should also handle short-reads here.
    */
-  res = read(scoreboard_fd, sch, sizeof(pr_scoreboard_header_t));
-  while (res != sizeof(pr_scoreboard_header_t)) {
+  while ((res = read(scoreboard_fd, sch, sizeof(pr_scoreboard_header_t))) !=
+      sizeof(pr_scoreboard_header_t)) {
     if (res == 0) {
+      errno = EIO;
+      return -1;
+    }
+
+    if (res > 0) {
+      /* A short read: the header is truncated. */
       errno = EIO;
       return -1;
     }
