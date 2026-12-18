@@ -7896,7 +7896,6 @@ static int tls_accept(conn_t *conn, unsigned char on_data) {
 
     if (tls_handshake_timed_out) {
       tls_log("TLS negotiation timed out (%u seconds)", tls_handshake_timeout);
-      tls_end_sess(ssl, on_data ? session.d : session.c, 0);
       return -4;
     }
 
@@ -8119,7 +8118,6 @@ static int tls_accept(conn_t *conn, unsigned char on_data) {
       pr_event_generate("mod_tls.ctrl-handshake-failed", &errcode);
     }
 
-    tls_end_sess(ssl, on_data ? session.d : session.c, 0);
     return -3;
   }
 
@@ -8299,8 +8297,6 @@ static int tls_accept(conn_t *conn, unsigned char on_data) {
        * requirement checks.
        */
       if (tls_check_client_cert(ssl, conn) < 0) {
-        tls_end_sess(ssl, session.c, 0);
-        ctrl_ssl = NULL;
         return -1;
       }
     }
@@ -8352,9 +8348,6 @@ static int tls_accept(conn_t *conn, unsigned char on_data) {
       if (reused != 1) {
         tls_log("%s", "client did not reuse TLS session, rejecting data "
           "connection (see the NoSessionReuseRequired TLSOptions parameter)");
-        tls_end_sess(ssl, session.d, 0);
-        pr_table_remove(tls_data_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
-        pr_table_remove(tls_data_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
         return -1;
       }
 
@@ -8454,9 +8447,6 @@ static int tls_accept(conn_t *conn, unsigned char on_data) {
             tls_log("Client did not reuse TLS session from control channel, "
               "rejecting data connection (see the NoSessionReuseRequired "
               "TLSOptions parameter)");
-            tls_end_sess(ssl, session.d, 0);
-            pr_table_remove(tls_data_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
-            pr_table_remove(tls_data_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
             return -1;
           }
 
@@ -8498,9 +8488,6 @@ static int tls_accept(conn_t *conn, unsigned char on_data) {
           tls_log("%s", "BUG: unable to determine whether client reused TLS "
             "session: SSL_get_session() for data connection returned NULL");
           tls_log("%s", "rejecting data connection (see TLSOption NoSessionReuseRequired)");
-          tls_end_sess(ssl, session.d, 0);
-          pr_table_remove(tls_data_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
-          pr_table_remove(tls_data_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
           return -1;
         }
 
@@ -8509,9 +8496,6 @@ static int tls_accept(conn_t *conn, unsigned char on_data) {
         tls_log("%s", "BUG: unable to determine whether client reused TLS "
           "session: SSL_get_session() for control connection returned NULL!");
         tls_log("%s", "rejecting data connection (see TLSOption NoSessionReuseRequired)");
-        tls_end_sess(ssl, session.d, 0);
-        pr_table_remove(tls_data_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
-        pr_table_remove(tls_data_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
         return -1;
       }
     }
