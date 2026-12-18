@@ -1885,9 +1885,9 @@ typedef struct {
   unsigned char buffer[64];
 } MD5_CTX;
 
-static void MD5_Init(MD5_CTX *);
-static void MD5_Update(MD5_CTX *, unsigned char *, size_t);
-static void MD5_Final(unsigned char *, MD5_CTX *);
+static void MD5_Init(MD5_CTX *md5_ctx);
+static void MD5_Update(MD5_CTX *md5_ctx, unsigned char *input, size_t len);
+static void MD5_Final(unsigned char text[16], MD5_CTX *md5_ctx);
 
 /* Note: these MD5 routines are taken from RFC 1321 */
 
@@ -1916,14 +1916,14 @@ static void MD5_Final(unsigned char *, MD5_CTX *);
 #define S43 15
 #define S44 21
 
-static void MD5Transform(uint32_t *, unsigned char[64]);
+static void MD5Transform(uint32_t state[4], unsigned char[64]);
 static void Encode(unsigned char *, uint32_t *, unsigned int);
 static void Decode(uint32_t *, unsigned char *, unsigned int);
 
-#ifndef HAVE_MEMCPY
+#if !defined(HAVE_MEMCPY)
 static void MD5_memcpy(unsigned char *, unsigned char *, unsigned int);
 static void MD5_memset(unsigned char *, int, unsigned int);
-#endif
+#endif /* HAVE_MEMCPY */
 
 static unsigned char PADDING[64] = {
   0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -2026,7 +2026,7 @@ static void MD5_Final(unsigned char digest[16], MD5_CTX *context) {
   size_t padLen;
 
   /* Save number of bits */
-  Encode (bits, context->count, 8);
+  Encode(bits, context->count, 8);
 
   /* Pad out to 56 mod 64.
    */
@@ -2160,7 +2160,7 @@ static void Decode(uint32_t *output, unsigned char *input, unsigned int len) {
     (((uint32_t)input[j+2]) << 16) | (((uint32_t)input[j+3]) << 24);
 }
 
-#ifndef HAVE_MEMCPY
+#if !defined(HAVE_MEMCPY)
 /* Note: Replace "for loop" with standard memcpy if possible. */
 static void MD5_memcpy(unsigned char *output, unsigned char *input,
     unsigned int len) {
@@ -2179,7 +2179,7 @@ static void MD5_memset(unsigned char *output, int value, unsigned int len) {
     ((char *) output)[i] = (char) value;
   }
 }
-#endif
+#endif /* HAVE_MEMCPY */
 #endif /* !PR_USE_OPENSSL */
 
 static int radius_openlog(void) {
@@ -2469,7 +2469,7 @@ static void radius_set_acct_digest(radius_packet_t *packet,
   MD5_Update(&ctx, (unsigned char *) packet, ntohs(packet->length));
 
   /* Add the secret to the mix. */
-  MD5_Update(&ctx, secret, secret_len);
+  MD5_Update(&ctx, (unsigned char *) secret, secret_len);
 
   /* Set the calculated digest in place in the packet. */
   MD5_Final(packet->digest, &ctx);
@@ -3449,7 +3449,7 @@ static int radius_verify_packet(radius_packet_t *req_packet,
   MD5_Update(&ctx, (unsigned char *) resp_packet, ntohs(resp_packet->length));
 
   if (*secret) {
-    MD5_Update(&ctx, secret, secret_len);
+    MD5_Update(&ctx, (unsigned char *) secret, secret_len);
   }
 
   /* Set the calculated digest. */
