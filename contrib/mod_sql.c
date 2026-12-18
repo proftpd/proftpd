@@ -2547,7 +2547,7 @@ static char *sql_escape_like_wildcards(pool *p, char *username,
     return username;
   }
 
-  /* Iterater through our list of preferred escape characters, hopefully
+  /* Iterate through our list of preferred escape characters, hopefully
    * finding one that does not appear in the provided username.
    */
   nescapes = strlen(escapes);

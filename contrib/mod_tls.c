@@ -20030,7 +20030,7 @@ static int tls_sess_init(void) {
 
     /* We might be in the scenario where an implicit FTPS connection used
      * SNI to switch to a different vhost, and we are being initialized again.
-     * If that is the csae, then we do not want to do a TLS handshake now.
+     * If that is the case, then we do not want to do a TLS handshake now.
      */
     if (ctrl_ssl != NULL) {
       pr_trace_msg(trace_channel, 19, "%s",
