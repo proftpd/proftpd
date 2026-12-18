@@ -82,31 +82,21 @@ static int read_scoreboard_header(pr_scoreboard_header_t *sch) {
   xerrno = errno;
 
   while (res != sizeof(pr_scoreboard_header_t)) {
-    if (res < 0 ) {
+    if (res < 0) {
+      if (xerrno == EINTR) {
+        pr_signals_handle();
+
+        res = read(scoreboard_fd, sch, sizeof(pr_scoreboard_header_t));
+        xerrno = errno;
+        continue;
+      }
+
       errno = xerrno;
       return -1;
     }
 
-    if (res == 0) {
-      errno = EIO;
-      return -1;
-    }
-
-    if (res > 0) {
-      /* A short read: the header is truncated. */
-      errno = EIO;
-      return -1;
-    }
-
-    if (errno == EINTR) {
-      pr_signals_handle();
-
-      res = read(scoreboard_fd, sch, sizeof(pr_scoreboard_header_t));
-      xerrno = errno;
-      continue;
-    }
-
-    errno = xerrno;
+    /* A short read (res >= 0): the header is truncated. */
+    errno = EIO;
     return -1;
   }
 
