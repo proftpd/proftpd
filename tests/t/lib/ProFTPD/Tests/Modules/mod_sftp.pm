@@ -2035,6 +2035,11 @@ my $TESTS = {
     test_class => [qw(bug forking scp)],
   },
 
+  scp_download_truncated_file => {
+    order => ++$order,
+    test_class => [qw(forking scp)],
+  },
+
   scp_ext_download_bug3544 => {
     order => ++$order,
     test_class => [qw(bug forking scp)],
@@ -59585,6 +59590,170 @@ sub scp_download_timeoutstalled_issue1964 {
 
   $self->assert($expected_md5 eq $md5,
     test_msg("Expected '$expected_md5', got '$md5'"));
+
+  test_cleanup($setup, $ex);
+}
+
+sub scp_download_truncated_file {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'sftp');
+
+  my $rsa_host_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/ssh_host_rsa_key');
+  my $dsa_host_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/ssh_host_dsa_key');
+
+  # Make a file much larger than the SSH2 channel window, so that the server
+  # is still sending it when we truncate it.
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+  my $test_size = 32 * 1024 * 1024;
+  if (open(my $fh, "> $test_file")) {
+    unless (truncate($fh, $test_size)) {
+      die("Can't set size of $test_file: $!");
+    }
+
+    unless (close($fh)) {
+      die("Can't write $test_file: $!");
+    }
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'ssh2:20 sftp:20 scp:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_sftp.c' => [
+        "SFTPEngine on",
+        "SFTPLog $setup->{log_file}",
+        "SFTPHostKey $rsa_host_key",
+        "SFTPHostKey $dsa_host_key",
+      ],
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::SSH2;
+
+  my $ex;
+
+  # Ignore SIGPIPE
+  local $SIG{PIPE} = sub { };
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $ssh2 = Net::SSH2->new();
+      unless ($ssh2->connect('127.0.0.1', $port)) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't connect to SSH2 server: [$err_name] ($err_code) $err_str");
+      }
+
+      unless ($ssh2->auth_password($setup->{user}, $setup->{passwd})) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't login to SSH2 server: [$err_name] ($err_code) $err_str");
+      }
+
+      my $chan = $ssh2->channel();
+      unless ($chan) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't open channel: [$err_name] ($err_code) $err_str");
+      }
+
+      unless ($chan->exec('scp -f test.dat')) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't exec scp: [$err_name] ($err_code) $err_str");
+      }
+
+      # Ask for the file, and read its announced size.
+      my $buf;
+      $chan->write("\0");
+      $chan->read($buf, 8192);
+
+      unless ($buf =~ /^C\d+ (\d+) test\.dat\n$/ &&
+              $1 == $test_size) {
+        die("Unexpected scp file info: '$buf'");
+      }
+
+      # Start the transfer, and wait for some data before truncating the file
+      # which the server is sending.
+      $chan->write("\0");
+
+      my $len = $chan->read($buf, 8192);
+      unless ($len) {
+        die("No data received from server");
+      }
+
+      unless (truncate($test_file, 0)) {
+        die("Can't truncate $test_file: $!");
+      }
+
+      # The server cannot send the announced size anymore.  It should give
+      # up on this transfer and keep handling our requests, rather than loop
+      # forever trying to read more data.  Read whatever data was already
+      # sent, then make sure that the server still answers.
+      $ssh2->timeout(5000);
+
+      while (1) {
+        $len = $chan->read($buf, 32768);
+        last unless $len;
+      }
+
+      my $chan2 = $ssh2->channel();
+      $ssh2->timeout(0);
+
+      $self->assert(defined($chan2),
+        test_msg("Server did not answer after the file was truncated"));
+
+      $ssh2->disconnect();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh, 30) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
 
   test_cleanup($setup, $ex);
 }

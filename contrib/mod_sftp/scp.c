@@ -1921,6 +1921,18 @@ static int send_data(pool *p, uint32_t channel_id, struct scp_path *sp,
       return 1;
     }
 
+    /* If the file was truncated since we stat'd it, we will never reach the
+     * size we announced; give up rather than looping forever.
+     */
+    if (chunklen == 0 &&
+        sp->sentlen < st->st_size) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error reading from '%s': unexpected EOF at offset %" PR_LU
+        " of %" PR_LU " bytes (file truncated?)", sp->path,
+        (pr_off_t) sp->sentlen, (pr_off_t) st->st_size);
+      return 1;
+    }
+
     session.xfer.total_bytes += chunklen;
     session.total_bytes += chunklen;
 
