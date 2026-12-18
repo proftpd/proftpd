@@ -2572,49 +2572,61 @@ static radius_attrib_t *radius_get_attrib(radius_packet_t *packet,
 static radius_attrib_t *radius_get_vendor_attrib(radius_packet_t *packet,
     unsigned char type) {
   radius_attrib_t *attrib = (radius_attrib_t *) &packet->data;
+  unsigned int packet_len = ntohs(packet->length);
 
-  while (attrib != NULL) {
-    unsigned int vendor_id = 0;
+  if (packet_len < RADIUS_HEADER_LEN) {
+    pr_trace_msg(trace_channel, 5,
+      "packet length (%lu bytes) less than required minimum (%lu bytes), "
+      "unable to scan for VSAs", (unsigned long) packet_len,
+      (unsigned long) RADIUS_HEADER_LEN);
 
+    errno = ENOENT;
+    return NULL;
+  }
+  packet_len -= RADIUS_HEADER_LEN;
+
+  /* Walk the attributes within the packet length.  Note that an attribute's
+   * length includes its type and length octets.
+   */
+  while (packet_len >= 2) {
     pr_signals_handle();
 
-    if (attrib->length == 0) {
+    if (attrib->length < 2 ||
+        attrib->length > packet_len) {
       (void) pr_log_writefile(radius_logfd, MOD_RADIUS_VERSION,
         "packet includes invalid length (%u) for attribute type %u, rejecting",
         attrib->length, attrib->type);
       return NULL;
     }
 
-    if (attrib->type != RADIUS_VENDOR_SPECIFIC) {
-      attrib = (radius_attrib_t *) ((char *) attrib + attrib->length);
-      continue;
-    }
+    /* A Vendor-Specific attribute holds a four octet Vendor-Id, followed by
+     * the VSA (type, length, value).
+     */
+    if (attrib->type == RADIUS_VENDOR_SPECIFIC &&
+        attrib->length >= 8) {
+      unsigned int vendor_id = 0;
 
-    /* The first four octets (bytes) of data will contain the Vendor-Id. */
-    if (attrib->length >= 4) {
+      /* The first four octets (bytes) of data will contain the Vendor-Id. */
       memcpy(&vendor_id, attrib->data, 4);
       vendor_id = ntohl(vendor_id);
-    }
 
-    if (vendor_id != radius_vendor_id) {
-      attrib = (radius_attrib_t *) ((char *) attrib + attrib->length);
-      continue;
-    }
+      if (vendor_id == radius_vendor_id) {
+        radius_attrib_t *vsa = NULL;
 
-    /* Parse the data value for this attribute into a VSA structure. */
-    if (attrib->length > 4) {
-      radius_attrib_t *vsa = NULL;
+        /* Parse the data value for this attribute into a VSA structure. */
+        vsa = (radius_attrib_t *) ((char *) attrib->data + sizeof(int));
 
-      vsa = (radius_attrib_t *) ((char *) attrib->data + sizeof(int));
-
-      /* Does this VSA have the type requested? */
-      if (vsa->type != type) {
-        attrib = (radius_attrib_t *) ((char *) attrib + attrib->length);
-        continue;
+        /* Does this VSA have the type requested? */
+        if (vsa->type == type &&
+            vsa->length >= 2 &&
+            vsa->length <= attrib->length - 6) {
+          return vsa;
+        }
       }
-
-      return vsa;
     }
+
+    packet_len -= attrib->length;
+    attrib = (radius_attrib_t *) ((char *) attrib + attrib->length);
   }
 
   return NULL;
