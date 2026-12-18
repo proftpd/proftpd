@@ -337,6 +337,8 @@ int util_scoreboard_scrub(int verbose) {
       if (errno == EINTR) {
         continue;
       }
+
+      break;
     }
 
     /* Don't need the descriptor anymore. */
@@ -402,6 +404,8 @@ int util_scoreboard_scrub(int verbose) {
     if (errno == EINTR) {
       continue;
     }
+
+    break;
   }
 
   /* Don't need the descriptor anymore. */
