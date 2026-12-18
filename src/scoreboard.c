@@ -1539,13 +1539,15 @@ int pr_scoreboard_scrub(void) {
          */
 
         res = write(fd, &sce, sizeof(sce));
+        xerrno = errno;
+
         while (res != sizeof(sce)) {
           if (res < 0) {
-            xerrno = errno;
-
             if (xerrno == EINTR) {
               pr_signals_handle();
+
               res = write(fd, &sce, sizeof(sce));
+              xerrno = errno;
               continue;
             }
 
@@ -1554,19 +1556,22 @@ int pr_scoreboard_scrub(void) {
             pr_trace_msg(trace_channel, 3,
               "error writing out scrubbed scoreboard entry for PID %lu: %s",
               (unsigned long) slot_pid, strerror(xerrno));
-
-          } else {
-            /* Watch out for short writes here. */
-            pr_log_pri(PR_LOG_NOTICE,
-              "error scrubbing scoreboard entry: only wrote %d of %lu bytes",
-              res, (unsigned long) sizeof(sce));
+            break;
           }
+
+          /* Watch out for short writes here. */
+          pr_log_pri(PR_LOG_NOTICE,
+            "error scrubbing scoreboard entry: only wrote %d of %lu bytes",
+            res, (unsigned long) sizeof(sce));
 
           break;
         }
 
+        /* If we couldn't write out the full entry, just stop scrubbing now.
+         * We can always try again later, on the hopes that the error
+         * condition is transient.
+         */
         if (res != sizeof(sce)) {
-          /* We cannot write to the scoreboard; stop scrubbing it. */
           unlock_entry(fd);
           break;
         }

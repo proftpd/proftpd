@@ -722,6 +722,7 @@ START_TEST (scoreboard_scrub_write_error_test) {
     strerror(errno));
   (void) close(fd);
 
+#if defined(RLIMIT_FSIZE)
   /* Make writing past the scoreboard header fail (with EFBIG), so that the
    * entry cannot be erased.  Note that the check assertions write to a file
    * as well, so none are used while the lower limit is in effect.
@@ -747,6 +748,7 @@ START_TEST (scoreboard_scrub_write_error_test) {
 
   (void) signal(SIGXFSZ, SIG_DFL);
   ck_assert_msg(res == 0, "Failed to scrub scoreboard: %s", strerror(xerrno));
+#endif /* RLIMIT_FSIZE */
 
   (void) pr_close_scoreboard(FALSE);
   (void) unlink(test_mutex);
