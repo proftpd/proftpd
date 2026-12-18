@@ -1,4 +1,6 @@
 [codespell]
-skip = ChangeLog,aclocal.*,config.*,configure,contrib/mod_auth_otp/t/api/base32.c,contrib/mod_sftp/sntrup761.sh,doc/contrib/mod_radius.html,doc/contrib/mod_tls.html,doc/howto/Authentication.html,doc/howto/DSO.html,doc/howto/ECCN.html,doc/howto/FTP.html,doc/howto/NAT.html,lib/ccan-json.c,lib/hanson-tpl.c,lib/libltdl/*,lib/pr_fnmatch*,locale/*,ltmain.sh,tests/api/ascii.c,tests/api/netacl.c,tests/api/var.c,tests/t/etc/*,*/config.guess,*.pem,*.php
+builtin = clear,code,rare
 
-ignore-words-list = allo,ans,crypted,fo,WONT,blok,parms,pres,schown,servent,versionN,vie
+skip = ChangeLog,aclocal.*,config.*,configure,configure.in,contrib/mod_auth_otp/t/api/base32.c,contrib/mod_sftp/sntrup761.sh,doc/contrib/mod_radius.html,doc/contrib/mod_tls.html,doc/howto/Authentication.html,doc/howto/DSO.html,doc/howto/ECCN.html,doc/howto/FTP.html,doc/howto/NAT.html,lib/ccan-json.c,lib/hanson-tpl.c,lib/libltdl/*,lib/openbsd-bcrypt.c,lib/pr_fnmatch*,locale/*,ltmain.sh,tests/api/ascii.c,tests/api/netacl.c,tests/api/var.c,tests/t/etc/*,*/config.guess,*/config.sub,*/configure,*.pem,*.php
+
+ignore-words-list = CAs,CREAT,DONT,IFF,Lite,WONT,allo,ans,blok,crypted,fo,iff,lets,parms,pres,schown,servent,stdio,versionN,vie,ws
