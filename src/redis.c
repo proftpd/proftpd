@@ -411,7 +411,7 @@ static const char *redis_ssl_get_errors(BIO *bio) {
 
   datalen = BIO_get_mem_data(bio, &data);
   if (data == NULL ||
-      datalen == 0) {
+      datalen <= 0) {
     data = "(unknown)";
   }
 
