@@ -5868,7 +5868,7 @@ static BIO *load_file_hostkey_bio(pool *p, int fd) {
    */
   datalen = BIO_get_mem_data(bio, &ptr);
   if (ptr == NULL ||
-      datalen == 0) {
+      datalen <= 0) {
     BIO_free(bio);
 
     errno = EIO;
