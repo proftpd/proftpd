@@ -9018,7 +9018,6 @@ static void tls_end_sess(SSL *ssl, conn_t *conn, int flags) {
 
         is_ssl_data = peek_is_ssl_data(conn->rfd);
         if (is_ssl_data < 0) {
-          SSL_free(ssl);
           pr_session_disconnect(&tls_module, PR_SESS_DISCONNECT_BY_APPLICATION,
             NULL);
           return;
@@ -13438,8 +13437,8 @@ MODRET tls_auth(cmd_rec *cmd) {
 
 MODRET tls_ccc(cmd_rec *cmd) {
 
-  if (!tls_engine ||
-      !session.rfc2228_mech ||
+  if (tls_engine == FALSE ||
+      session.rfc2228_mech == NULL ||
       strncmp(session.rfc2228_mech, "TLS", 4) != 0) {
     return PR_DECLINED(cmd);
   }
