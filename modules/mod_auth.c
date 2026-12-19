@@ -1319,6 +1319,19 @@ static int setup_env(pool *p, cmd_rec *cmd, const char *user, char *pass) {
         pass);
     }
 
+    if (auth_code == PR_AUTH_OK_NO_PASS ||
+        auth_code == PR_AUTH_RFC2228_OK) {
+      int authz_code;
+
+      /* No password was checked, yet we will want to do authorization
+       * checks for e.g. expired/locked accounts.
+       */
+      authz_code = pr_auth_authorize(p, pw->pw_name);
+      if (authz_code != PR_AUTH_OK) {
+        auth_code = authz_code;
+      }
+    }
+
     pr_event_generate("mod_auth.authentication-code", &auth_code);
 
     if (pass != NULL) {
