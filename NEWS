@@ -15,6 +15,11 @@
   where `N' is the issue number.
 -----------------------------------------------------------------------------
 
+1.3.10rc8
+--------------------------------
+- Issue 2592 - Regression with FTP uploads where STOR no longer truncates
+  existing file when AllowOverwrite is on.
+
 1.3.10rc7 - Released 16-Dec-2026
 --------------------------------
 - Issue 2425 - Mark distributed files with copyright/license statements that

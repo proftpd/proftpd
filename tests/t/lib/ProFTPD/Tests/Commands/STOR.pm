@@ -32,6 +32,7 @@ my $TESTS = {
     test_class => [qw(forking)],
   },
 
+  # See Issue #2541, #2592
   stor_ok_binary_file_exists => {
     order => ++$order,
     test_class => [qw(forking)],
@@ -486,12 +487,14 @@ sub stor_ok_binary_file_exists {
       $self->assert(-f $test_file,
         test_msg("File $test_file does not exist as expected"));
 
+      my $updated_sz = -s $test_file;
+
       # Now that we enforce that uploading to an existing file
       # effectively truncates it, the expected size of that file is
       # an interesting question.
       my $expected = length($buf);
-      $self->assert($expected != $existing_sz,
-        test_msg("Expected size $expected, got $existing_sz"));
+      $self->assert($expected == $updated_sz,
+        test_msg("Expected size $expected, got $updated_sz"));
     };
     if ($@) {
       $ex = $@;
