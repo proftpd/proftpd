@@ -306,7 +306,6 @@ static struct filestore_key *filestore_get_key(
         }
 
         datalen = BIO_get_mem_data(bmem, &data);
-
         if (data != NULL &&
             datalen > 0) {
           key->key_data = palloc(p, datalen);
