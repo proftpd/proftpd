@@ -53,8 +53,8 @@ static const char *fscache_get_errors(void) {
   unsigned long error_code;
   BIO *bio = NULL;
   char *data = NULL;
-  long datalen;
-  const char *error_data = NULL, *str = "(unknown)";
+  long datalen = 0;
+  const char *error_data = NULL, *text = "(unknown)";
   int error_flags = 0;
 
   /* Use ERR_print_errors() and a memory BIO to build up a string with
@@ -83,17 +83,22 @@ static const char *fscache_get_errors(void) {
     error_code = ERR_get_error_line_data(NULL, NULL, &error_data, &error_flags);
   }
 
+  if (bio != NULL) {
+    /* Ensure the BIO data are NUL-terminated. */
+    BIO_write(bio, "", 1);
+  }
+
   datalen = BIO_get_mem_data(bio, &data);
-  if (data) {
-    data[datalen] = '\0';
-    str = pstrdup(permanent_pool, data);
+  if (data != NULL &&
+      datalen > 0) {
+    text = pstrdup(permanent_pool, data);
   }
 
   if (bio != NULL) {
     BIO_free(bio);
   }
 
-  return str;
+  return text;
 }
 
 /* OCSP Cache implementation callbacks.

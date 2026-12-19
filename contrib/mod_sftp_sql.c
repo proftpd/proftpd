@@ -293,7 +293,6 @@ static struct sqlstore_key *sqlstore_get_key_raw(pool *p, char **blob,
   }
 
   datalen = BIO_get_mem_data(bmem, &data);
-
   if (data != NULL &&
       datalen > 0) {
     key = sqlstore_alloc_key(p);
@@ -392,7 +391,6 @@ static struct sqlstore_key *sqlstore_get_key_rfc4716(pool *p, char **blob,
         }
 
         datalen = BIO_get_mem_data(bmem, &data);
-
         if (data != NULL &&
             datalen > 0) {
           key = pcalloc(p, sizeof(struct sqlstore_key));

@@ -9247,8 +9247,8 @@ static const char *tls_get_errors2(pool *p) {
   unsigned long error_code;
   BIO *bio = NULL;
   char *data = NULL;
-  long datalen;
-  const char *error_data = NULL, *str = "(unknown)";
+  long datalen = 0;
+  const char *error_data = NULL, *text = "(unknown)";
   int error_flags = 0;
 
   /* Use ERR_print_errors() and a memory BIO to build up a string with
@@ -9277,17 +9277,22 @@ static const char *tls_get_errors2(pool *p) {
     error_code = ERR_get_error_line_data(NULL, NULL, &error_data, &error_flags);
   }
 
-  datalen = BIO_get_mem_data(bio, &data);
-  if (data) {
-    data[datalen] = '\0';
-    str = pstrdup(p, data);
+  if (bio != NULL) {
+    /* Ensure the BIO data are NUL-terminated. */
+    BIO_write(bio, "", 1);
   }
 
-  if (bio) {
+  datalen = BIO_get_mem_data(bio, &data);
+  if (data != NULL &&
+      datalen > 0) {
+    text = pstrdup(p, data);
+  }
+
+  if (bio != NULL) {
     BIO_free(bio);
   }
 
-  return str;
+  return text;
 }
 
 static const char *tls_get_errors(void) {

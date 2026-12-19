@@ -2105,8 +2105,8 @@ int sftp_keys_validate_ecdsa_params(const EC_GROUP *group,
 #ifdef SFTP_DEBUG_KEYS
 static void debug_rsa_key(pool *p, const char *label, RSA *rsa) {
   BIO *bio = NULL;
-  char *data;
-  long datalen;
+  char *data = NULL;
+  long datalen = 0;
 
   bio = BIO_new(BIO_s_mem());
   RSA_print(bio, rsa, 0);

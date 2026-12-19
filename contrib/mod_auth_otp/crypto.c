@@ -63,34 +63,39 @@ const char *auth_otp_crypto_get_errors(void) {
   unsigned long e = ERR_get_error();
   BIO *bio = NULL;
   char *data = NULL;
-  long datalen;
-  const char *str = "(unknown)";
+  long datalen = 0;
+  const char *text = "(unknown)";
 
   /* Use ERR_print_errors() and a memory BIO to build up a string with
    * all of the error messages from the error queue.
    */
 
-  if (e) {
+  if (e != 0) {
     bio = BIO_new(BIO_s_mem());
   }
 
-  while (e) {
+  while (e != 0) {
     pr_signals_handle();
     BIO_printf(bio, "\n  (%u) %s", ++count, ERR_error_string(e, NULL));
     e = ERR_get_error();
   }
 
-  datalen = BIO_get_mem_data(bio, &data);
-  if (data) {
-    data[datalen] = '\0';
-    str = pstrndup(auth_otp_pool, data, datalen-1);
+  if (bio != NULL) {
+    /* Ensure the BIO data are NUL-terminated. */
+    BIO_write(bio, "", 1);
   }
 
-  if (bio) {
+  datalen = BIO_get_mem_data(bio, &data);
+  if (data != NULL &&
+      datalen > 0) {
+    text = pstrdup(auth_otp_pool, data);
+  }
+
+  if (bio != NULL) {
     BIO_free(bio);
   }
 
-  return str;
+  return text;
 }
 
 int auth_otp_hmac(const EVP_MD *md, const unsigned char *key, size_t key_len,
