@@ -318,6 +318,14 @@ static pr_table_t *parse_critical_options(pool *p, const char *cert_algo,
       return NULL;
     }
 
+    if (len > SFTP_CERT_MAX_CRITICAL_OPTION_LEN) {
+      pr_trace_msg(trace_channel, 9,
+        "parsed %s certificate critical option key length (%lu) exceeds "
+        "maximum (%lu)", cert_algo, (unsigned long) len,
+        (unsigned long) SFTP_CERT_MAX_CRITICAL_OPTION_LEN);
+      return NULL;
+    }
+
     len = sftp_msg_read_string2(p, &critical_data, &critical_datalen, &val);
     if (len == 0) {
       return NULL;
@@ -325,7 +333,7 @@ static pr_table_t *parse_critical_options(pool *p, const char *cert_algo,
 
     if (len > SFTP_CERT_MAX_CRITICAL_OPTION_LEN) {
       pr_trace_msg(trace_channel, 9,
-        "parsed %s certificate critical option length (%lu) exceeds "
+        "parsed %s certificate critical option value length (%lu) exceeds "
         "maximum (%lu)", cert_algo, (unsigned long) len,
         (unsigned long) SFTP_CERT_MAX_CRITICAL_OPTION_LEN);
       return NULL;
