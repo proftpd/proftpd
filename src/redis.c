@@ -406,11 +406,12 @@ static const char *redis_ssl_get_errors(BIO *bio) {
     error_code = ERR_get_error_line_data(NULL, NULL, &error_data, &error_flags);
   }
 
-  datalen = BIO_get_mem_data(bio, &data);
-  if (data != NULL) {
-    data[datalen] = '\0';
+  /* Ensure that the BIO data are NUL-terminated. */
+  BIO_write(bio, "", 1);
 
-  } else {
+  datalen = BIO_get_mem_data(bio, &data);
+  if (data == NULL ||
+      datalen == 0) {
     data = "(unknown)";
   }
 
