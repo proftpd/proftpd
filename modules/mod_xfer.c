@@ -2080,9 +2080,11 @@ MODRET xfer_stor(cmd_rec *cmd) {
           }
         }
 
-        if (!(open_flags & O_EXCL)) {
-          open_flags |= O_TRUNC;
-        }
+      } else {
+        /* No REST or RANG offsets, and AllowOverwrite is on; truncate the
+         * file if it exists (Issue #2592).
+         */
+        open_flags |= O_TRUNC;
       }
     }
 
