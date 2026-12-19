@@ -4040,6 +4040,45 @@ START_TEST (fs_dircat_test) {
   ck_assert_msg(res == 0, "Failed to concatenate two empty paths");
   ck_assert_msg(strcmp(buf, ok) == 0, "Expected concatenated dir '%s', got '%s'",
     ok, buf);
+
+  /* Buffers smaller than PR_TUNABLE_PATH_MAX need to be honored, too; make
+   * sure that we do not write past the given length.
+   */
+
+  memset(buf, 'Z', sizeof(buf));
+  a = "/foo/bar";
+  b = "";
+  res = pr_fs_dircat(buf, 4, a, b);
+  ck_assert_msg(res == -1, "Failed to handle first dir too long for buffer");
+  ck_assert_msg(errno == ENAMETOOLONG,
+    "Failed to set errno to ENAMETOOLONG for first dir too long for buffer");
+  ck_assert_msg(buf[4] == 'Z',
+    "Expected byte past buffer length to be unchanged, got %d", buf[4]);
+
+  memset(buf, 'Z', sizeof(buf));
+  a = "";
+  b = "/foo/bar";
+  res = pr_fs_dircat(buf, 4, a, b);
+  ck_assert_msg(res == -1, "Failed to handle second dir too long for buffer");
+  ck_assert_msg(errno == ENAMETOOLONG,
+    "Failed to set errno to ENAMETOOLONG for second dir too long for buffer");
+  ck_assert_msg(buf[4] == 'Z',
+    "Expected byte past buffer length to be unchanged, got %d", buf[4]);
+
+  a = "/foo";
+  b = "bar";
+  res = pr_fs_dircat(buf, 5, a, b);
+  ck_assert_msg(res == -1, "Failed to handle dirs too long for buffer");
+  ck_assert_msg(errno == ENAMETOOLONG,
+    "Failed to set errno to ENAMETOOLONG for dirs too long for buffer");
+
+  a = "/foo";
+  b = "bar";
+  ok = "/foo/bar";
+  res = pr_fs_dircat(buf, 9, a, b);
+  ck_assert_msg(res == 0, "Failed to concatenate dirs into exact-sized buffer");
+  ck_assert_msg(strcmp(buf, ok) == 0,
+    "Expected concatenated dir '%s', got '%s'", ok, buf);
 }
 END_TEST
 

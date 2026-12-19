@@ -2804,6 +2804,20 @@ int pr_fs_dircat(char *buf, int buflen, const char *dir1, const char *dir2) {
   dir1len = strlen(dir1);
   dir2len = strlen(dir2);
 
+  /* The concatenated path needs room for both directories, the separator,
+   * and the terminating NUL.  Note that the caller's buffer length is
+   * checked here as well, and not just PR_TUNABLE_PATH_MAX; otherwise the
+   * subtractions below underflow the signed buflen, the sstrcat(3) calls
+   * are given a huge size_t limit, and we write past the end of a buffer
+   * which is smaller than PR_TUNABLE_PATH_MAX.
+   */
+  if ((dir1len + dir2len + 1) >= PR_TUNABLE_PATH_MAX ||
+      (dir1len + dir2len + 1) >= (size_t) buflen) {
+    errno = ENAMETOOLONG;
+    buf[0] = '\0';
+    return -1;
+  }
+
   /* If both strings are empty, then the "concatenation" becomes trivial. */
   if (dir1len == 0 &&
       dir2len == 0) {
@@ -2826,12 +2840,6 @@ int pr_fs_dircat(char *buf, int buflen, const char *dir1, const char *dir2) {
     buflen -= dir1len;
     sstrcat(buf, "/", buflen);
     return 0;
-  }
-
-  if ((dir1len + dir2len + 1) >= PR_TUNABLE_PATH_MAX) {
-    errno = ENAMETOOLONG;
-    buf[0] = '\0';
-    return -1;
   }
 
   _dir1 = strdup(dir1);
