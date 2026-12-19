@@ -995,9 +995,10 @@ static const char *tls_get_fingerprint_from_file(pool *p, const char *path,
 
       bio = BIO_new(BIO_s_mem());
       ASN1_TIME_print(bio, cert_end_ts);
+      BIO_write(bio, "", 1);
       datalen = BIO_get_mem_data(bio, &data);
-      if (data != NULL) {
-        data[datalen] = '\0';
+      if (data != NULL &&
+          datalen > 1) {
         *errstr = (const char *) pstrcat(p, "expired on ", data, NULL);
 
       } else {
@@ -1932,8 +1933,8 @@ static void tls_print_client_hello(int io_flag, int version, int content_type,
   tls_print_extensions(bio, "extensions", FALSE, &buf, &buflen);
 
   datalen = BIO_get_mem_data(bio, &data);
-  if (data != NULL) {
-    data[datalen] = '\0';
+  if (data != NULL &&
+      datalen > 0) {
     tls_log("[msg] %.*s", (int) datalen, data);
   }
 
@@ -1996,8 +1997,8 @@ static void tls_print_server_hello(int io_flag, int version, int content_type,
   tls_print_extensions(bio, "extensions", TRUE, &buf, &buflen);
 
   datalen = BIO_get_mem_data(bio, &data);
-  if (data != NULL) {
-    data[datalen] = '\0';
+  if (data != NULL &&
+      datalen > 0) {
     tls_log("[msg] %.*s", (int) datalen, data);
   }
 
@@ -2051,8 +2052,8 @@ static void tls_print_ticket(int io_flag, int version, int content_type,
   }
 
   datalen = BIO_get_mem_data(bio, &data);
-  if (data != NULL) {
-    data[datalen] = '\0';
+  if (data != NULL &&
+      datalen > 0) {
     tls_log("[msg] %.*s", (int) datalen, data);
   }
 
@@ -2399,8 +2400,8 @@ static void tls_msg_cb(int io_flag, int version, int content_type,
               BIO_puts(bio, "\nEncryptedExtensions:\n");
               tls_print_extensions(bio, "extensions", TRUE, &msg, &msglen);
               datalen = BIO_get_mem_data(bio, &data);
-              if (data != NULL) {
-                data[datalen] = '\0';
+              if (data != NULL &&
+                  datalen > 0) {
                 tls_log("[msg] %.*s", (int) datalen, data);
               }
 
@@ -4719,9 +4720,6 @@ static void tls_tlsext_cb(SSL *ssl, int server, int type,
               (unsigned long) name_len);
 
             ext_infolen = BIO_get_mem_data(bio, &ext_info);
-            if (ext_info != NULL) {
-              ext_info[ext_infolen] = '\0';
-            }
           }
         }
       }
@@ -4846,9 +4844,6 @@ static void tls_tlsext_cb(SSL *ssl, int server, int type,
           }
 
           ext_infolen = BIO_get_mem_data(bio, &ext_info);
-          if (ext_info != NULL) {
-            ext_info[ext_infolen] = '\0';
-          }
         }
       }
 
@@ -4968,9 +4963,6 @@ static void tls_tlsext_cb(SSL *ssl, int server, int type,
         }
 
         ext_infolen = BIO_get_mem_data(bio, &ext_info);
-        if (ext_info != NULL) {
-          ext_info[ext_infolen] = '\0';
-        }
       }
 
       pr_trace_msg(trace_channel, 6,
@@ -5023,9 +5015,6 @@ static void tls_tlsext_cb(SSL *ssl, int server, int type,
         }
 
         ext_infolen = BIO_get_mem_data(bio, &ext_info);
-        if (ext_info != NULL) {
-          ext_info[ext_infolen] = '\0';
-        }
       }
 
       pr_trace_msg(trace_channel, 6,
@@ -5281,9 +5270,10 @@ static OCSP_RESPONSE *ocsp_send_request(pool *p, BIO *bio, const char *host,
           long datalen = 0;
 
           datalen = BIO_get_mem_data(diags_bio, &data);
-          if (data != NULL) {
-            data[datalen] = '\0';
-            tls_log("received OCSP response (%ld bytes):\n%s", datalen, data);
+          if (data != NULL &&
+              datalen > 0) {
+            tls_log("received OCSP response (%ld bytes):\n%.*s", datalen,
+              (int) datalen, data);
           }
         }
       }
@@ -5442,9 +5432,10 @@ static OCSP_REQUEST *ocsp_get_request(pool *p, X509 *cert, X509 *issuer) {
         long datalen = 0;
 
         datalen = BIO_get_mem_data(diags_bio, &data);
-        if (data != NULL) {
-          data[datalen] = '\0';
-          tls_log("sending OCSP request (%ld bytes):\n%s", datalen, data);
+        if (data != NULL &&
+            datalen > 0) {
+          tls_log("sending OCSP request (%ld bytes):\n%.*s", datalen,
+            (int) datalen, data);
         }
       }
 
@@ -6380,10 +6371,10 @@ static OCSP_RESPONSE *ocsp_get_response(pool *p, SSL *ssl) {
                 long datalen = 0;
 
                 datalen = BIO_get_mem_data(diags_bio, &data);
-                if (data != NULL) {
-                  data[datalen] = '\0';
-                  tls_log("cached OCSP response (%ld bytes):\n%s", datalen,
-                    data);
+                if (data != NULL &&
+                    datalen > 0) {
+                  tls_log("cached OCSP response (%ld bytes):\n%.*s", datalen,
+                    (int) datalen, data);
                 }
               }
             }
@@ -7091,8 +7082,8 @@ static int tls_generate_session_ticket_cb(SSL *ssl, void *user_data) {
       BIO_printf(bio, ") for %s session ticket", SSL_get_version(ssl));
 
       text_len = BIO_get_mem_data(bio, &text);
-      if (text != NULL) {
-        text[text_len] = '\0';
+      if (text != NULL &&
+          text_len > 0) {
         pr_trace_msg(trace_channel, 19, "%.*s", (int) text_len, text);
       }
 
@@ -7158,8 +7149,8 @@ static void get_session_ticket_appdata(SSL *ssl, SSL_SESSION *ssl_session) {
     BIO_printf(bio, ") from %s session ticket", SSL_get_version(ssl));
 
     text_len = BIO_get_mem_data(bio, &text);
-    if (text != NULL) {
-      text[text_len] = '\0';
+    if (text != NULL &&
+        text_len > 0) {
       pr_trace_msg(trace_channel, 19, "%.*s", (int) text_len, text);
     }
 
@@ -8410,8 +8401,8 @@ static int tls_accept(conn_t *conn, unsigned char on_data) {
                 BIO_puts(bio, ")");
 
                 text_len = BIO_get_mem_data(bio, &text);
-                if (text != NULL) {
-                  text[text_len] = '\0';
+                if (text != NULL &&
+                    text_len > 0) {
                   pr_trace_msg(trace_channel, 19, "%.*s", (int) text_len, text);
                 }
 
@@ -9540,15 +9531,14 @@ static int tls_dotlogin_allow(const char *user) {
       bio = BIO_new(BIO_s_mem());
       X509_print_ex(bio, file_cert, nameflags, skipflags);
       datalen = BIO_get_mem_data(bio, &data);
-      data[datalen] = '\0';
       tls_log(".tlslogin local file certificate:\n%.*s", (int) datalen, data);
       BIO_free(bio);
 
       bio = BIO_new(BIO_s_mem());
       X509_print_ex(bio, client_cert, nameflags, skipflags);
       datalen = BIO_get_mem_data(bio, &data);
-      data[datalen] = '\0';
-      tls_log(".tlslogin remote client certificate:\n%.*s", (int) datalen, data);
+      tls_log(".tlslogin remote client certificate:\n%.*s", (int) datalen,
+        data);
       BIO_free(bio);
     }
 
@@ -10150,7 +10140,6 @@ static void tls_setup_cert_dn_environ(const char *env_prefix,
 static void tls_setup_cert_environ(pool *p, const char *env_prefix,
     X509 *cert) {
   char *data = NULL, *k, *v;
-  long datalen = 0;
   BIO *bio = NULL;
 
   if (tls_opts & TLS_OPT_STD_ENV_VARS) {
@@ -10207,8 +10196,8 @@ static void tls_setup_cert_environ(pool *p, const char *env_prefix,
 #else
     ASN1_TIME_print(bio, X509_get0_notBefore(cert));
 #endif
-    datalen = BIO_get_mem_data(bio, &data);
-    data[datalen] = '\0';
+    BIO_write(bio, "", 1);
+    (void) BIO_get_mem_data(bio, &data);
 
     k = pstrcat(p, env_prefix, "V_START", NULL);
     v = pstrdup(p, data);
@@ -10223,8 +10212,8 @@ static void tls_setup_cert_environ(pool *p, const char *env_prefix,
 #else
     ASN1_TIME_print(bio, X509_get0_notAfter(cert));
 #endif
-    datalen = BIO_get_mem_data(bio, &data);
-    data[datalen] = '\0';
+    BIO_write(bio, "", 1);
+    (void) BIO_get_mem_data(bio, &data);
 
     k = pstrcat(p, env_prefix, "V_END", NULL);
     v = pstrdup(p, data);
@@ -10240,8 +10229,8 @@ static void tls_setup_cert_environ(pool *p, const char *env_prefix,
     algo = cert->cert_info->signature;
 #endif /* OpenSSL-1.1.x/LibreSSL-3.5.x and later */
     i2a_ASN1_OBJECT(bio, algo->algorithm);
-    datalen = BIO_get_mem_data(bio, &data);
-    data[datalen] = '\0';
+    BIO_write(bio, "", 1);
+    (void) BIO_get_mem_data(bio, &data);
 
     k = pstrcat(p, env_prefix, "A_SIG", NULL);
     v = pstrdup(p, data);
@@ -10259,8 +10248,8 @@ static void tls_setup_cert_environ(pool *p, const char *env_prefix,
     algo = pubkey->algor;
 #endif /* OpenSSL-1.1.x/LibreSSL-3.5.x and later */
     i2a_ASN1_OBJECT(bio, algo->algorithm);
-    datalen = BIO_get_mem_data(bio, &data);
-    data[datalen] = '\0';
+    BIO_write(bio, "", 1);
+    (void) BIO_get_mem_data(bio, &data);
 
     k = pstrcat(p, env_prefix, "A_KEY", NULL);
     v = pstrdup(p, data);
@@ -10271,8 +10260,8 @@ static void tls_setup_cert_environ(pool *p, const char *env_prefix,
 
   bio = BIO_new(BIO_s_mem());
   PEM_write_bio_X509(bio, cert);
-  datalen = BIO_get_mem_data(bio, &data);
-  data[datalen] = '\0';
+  BIO_write(bio, "", 1);
+  (void) BIO_get_mem_data(bio, &data);
 
   k = pstrcat(p, env_prefix, "CERT", NULL);
   v = pstrdup(p, data);
@@ -10376,7 +10365,6 @@ static void tls_setup_environ(pool *p, SSL *ssl) {
   if (sk_cert_chain != NULL) {
     register int i;
     char *data = NULL;
-    long datalen = 0;
     BIO *bio = NULL;
 
     /* Adding TLS_CLIENT_CERT_CHAIN environ variables. */
@@ -10390,8 +10378,8 @@ static void tls_setup_environ(pool *p, SSL *ssl) {
 
       bio = BIO_new(BIO_s_mem());
       PEM_write_bio_X509(bio, sk_X509_value(sk_cert_chain, i));
-      datalen = BIO_get_mem_data(bio, &data);
-      data[datalen] = '\0';
+      BIO_write(bio, "", 1);
+      (void) BIO_get_mem_data(bio, &data);
 
       v = pstrdup(p, data);
       pr_env_set(p, k, v);
@@ -10450,7 +10438,6 @@ static void tls_setup_notes(pool *p, SSL *ssl) {
     const X509_PUBKEY *pubkey = NULL;
     BIO *bio = NULL;
     char *data = NULL;
-    long datalen = 0;
 
     /* Client cert CN */
     data = tls_get_cert_cn(p, client_cert);
@@ -10468,8 +10455,8 @@ static void tls_setup_notes(pool *p, SSL *ssl) {
     algo = pubkey->algor;
 #endif /* OpenSSL-1.1.x and later */
     i2a_ASN1_OBJECT(bio, algo->algorithm);
-    datalen = BIO_get_mem_data(bio, &data);
-    data[datalen] = '\0';
+    BIO_write(bio, "", 1);
+    (void) BIO_get_mem_data(bio, &data);
 
     (void) pr_table_add_dup(session.notes, "TLS_CLIENT_A_KEY", data, 0);
     BIO_free(bio);
@@ -10483,8 +10470,8 @@ static void tls_setup_notes(pool *p, SSL *ssl) {
     algo = client_cert->cert_info->signature;
 #endif /* OpenSSL-1.1.x/Libre-3.5.x and later */
     i2a_ASN1_OBJECT(bio, algo->algorithm);
-    datalen = BIO_get_mem_data(bio, &data);
-    data[datalen] = '\0';
+    BIO_write(bio, "", 1);
+    (void) BIO_get_mem_data(bio, &data);
 
     (void) pr_table_add_dup(session.notes, "TLS_CLIENT_A_SIG", data, 0);
     BIO_free(bio);
@@ -10970,12 +10957,13 @@ static int tls_verify_ocsp_url(X509_STORE_CTX *ctx, X509 *cert,
     if (bio != NULL) {
       if (OCSP_RESPONSE_print(bio, resp, 0) == 1) {
         char *data = NULL;
-        long datalen;
+        long datalen = 0;
 
         datalen = BIO_get_mem_data(bio, &data);
-        if (data != NULL) {
-          data[datalen] = '\0';
-          tls_log("received OCSP response (%ld bytes):\n%s", datalen, data);
+        if (data != NULL &&
+            datalen > 0) {
+          tls_log("received OCSP response (%ld bytes):\n%.*s", datalen,
+            (int) datalen, data);
         }
       }
 
@@ -11366,8 +11354,8 @@ static char *tls_x509_name_oneline(const X509_NAME *x509_name) {
   ok = X509_NAME_print_ex(mem, x509_name, 0, XN_FLAG_ONELINE);
   if (ok) {
     datalen = BIO_get_mem_data(mem, &data);
-
-    if (data) {
+    if (data != NULL &&
+        datalen > 0) {
       memset(&buf, '\0', sizeof(buf));
 
       if ((size_t) datalen >= sizeof(buf)) {
@@ -17509,7 +17497,7 @@ static int tls_ssl_set_session_id_context(server_rec *s, SSL *ssl) {
 static char *get_sess_id_text(BIO *bio, const unsigned char *id,
     unsigned int idsz) {
   char *data = NULL;
-  long datalen;
+  long datalen = 0;
 
   if (idsz > 0) {
     register unsigned int i;
@@ -17522,11 +17510,12 @@ static char *get_sess_id_text(BIO *bio, const unsigned char *id,
     BIO_printf(bio, "%s", "NONE");
   }
 
-  datalen = BIO_get_mem_data(bio, &data);
-  if (data != NULL) {
-    data[datalen] = '\0';
+  /* Ensure that the BIO data are NUL-terminated. */
+  BIO_write(bio, "", 1);
 
-  } else {
+  datalen = BIO_get_mem_data(bio, &data);
+  if (data == NULL ||
+      datalen <= 0) {
     data = "UNKNOWN";
   }
 
@@ -17559,15 +17548,14 @@ static int tls_sni_sess_tab_add_cb(SSL *ssl, SSL_SESSION *sess) {
   if (pr_trace_get_level(trace_channel) >= 29) {
     BIO *bio;
     char *data = NULL;
-    long datalen;
+    long datalen = 0;
 
     bio = BIO_new(BIO_s_mem());
     SSL_SESSION_print(bio, sess);
 
     datalen = BIO_get_mem_data(bio, &data);
-    if (data != NULL) {
-      data[datalen] = '\0';
-
+    if (data != NULL &&
+        datalen > 0) {
       pr_trace_msg(trace_channel, 29, "added session to SNI table:\n%.*s",
         (int) datalen, data);
     }
@@ -17619,16 +17607,15 @@ static SSL_SESSION *tls_sni_sess_tab_get_cb(SSL *ssl,
 
   if (pr_trace_get_level(trace_channel) >= 29) {
     char *data = NULL;
-    long datalen;
+    long datalen = 0;
 
     BIO_free(bio);
     bio = BIO_new(BIO_s_mem());
     SSL_SESSION_print(bio, sess);
 
     datalen = BIO_get_mem_data(bio, &data);
-    if (data != NULL) {
-      data[datalen] = '\0';
-
+    if (data != NULL &&
+        datalen > 0) {
       pr_trace_msg(trace_channel, 29, "found session in SNI table:\n%.*s",
         (int) datalen, data);
     }
