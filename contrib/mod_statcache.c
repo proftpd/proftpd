@@ -535,7 +535,8 @@ static int get_row_range(uint32_t hash, off_t *row_start, off_t *row_len) {
   uint32_t row_idx;
 
   row_idx = hash % statcache_nrows;
-  *row_start = (row_idx * statcache_rowlen);
+  /* The rows start after the stats header. */
+  *row_start = (6 * sizeof(uint32_t)) + (row_idx * statcache_rowlen);
   *row_len = statcache_rowlen;
 
   return 0;
@@ -661,7 +662,7 @@ static int statcache_table_add(int fd, const char *path, size_t pathlen,
 
     pr_signals_handle();
 
-    col_start = row_idx + i;
+    col_start = (row_idx * STATCACHE_COLS_PER_ROW) + i;
     sce = ((struct statcache_entry *) statcache_table_data) + col_start;
     if (sce->sce_ts == 0) {
       /* Empty slot */
@@ -773,7 +774,7 @@ static int statcache_table_get(int fd, const char *path, size_t pathlen,
 
     pr_signals_handle();
 
-    col_start = row_idx + i;
+    col_start = (row_idx * STATCACHE_COLS_PER_ROW) + i;
     sce = ((struct statcache_entry *) statcache_table_data) + col_start;
     if (sce->sce_ts > 0) {
       if (sce->sce_hash == hash) {
@@ -888,7 +889,7 @@ static int statcache_table_remove(int fd, const char *path, size_t pathlen,
 
     pr_signals_handle();
 
-    col_start = row_idx + i;
+    col_start = (row_idx * STATCACHE_COLS_PER_ROW) + i;
     sce = ((struct statcache_entry *) statcache_table_data) + col_start;
     if (sce->sce_ts > 0) {
       if (sce->sce_hash == hash) {
@@ -1890,7 +1891,7 @@ static int statcache_handle_statcache(pr_ctrls_t *ctrl, int reqargc,
       unsigned long row_start;
 
       pr_ctrls_add_response(ctrl, "  Row %u:", i + 1);
-      row_start = i;
+      row_start = i * STATCACHE_COLS_PER_ROW;
 
       for (j = 0; j < STATCACHE_COLS_PER_ROW; j++) {
         unsigned long col_start;
