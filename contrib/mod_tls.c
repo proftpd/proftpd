@@ -3047,6 +3047,50 @@ static int tls_cert_match_ip_san(pool *p, X509 *cert, const char *ipstr) {
   return matched;
 }
 
+/* The value of a DN attribute can have other types than the single-byte
+ * character string types.  The data of a BIT STRING is not NUL-terminated (and
+ * is NULL if empty), and the bytes of e.g. a BMPString are not the name which
+ * the CA has signed.
+ */
+static int tls_dn_is_text_value(const ASN1_STRING *value) {
+  register int i;
+  const unsigned char *data;
+
+  switch (ASN1_STRING_type((ASN1_STRING *) value)) {
+    case V_ASN1_UTF8STRING:
+      return TRUE;
+
+    case V_ASN1_IA5STRING:
+    case V_ASN1_NUMERICSTRING:
+    case V_ASN1_PRINTABLESTRING:
+    case V_ASN1_T61STRING:
+    case V_ASN1_VISIBLESTRING:
+      /* These types are handled below. */
+      break;
+
+    default:
+      return FALSE;
+  }
+
+  /* Only the ASCII range of these types means the same as in UTF-8. */
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L && \
+    !defined(HAVE_LIBRESSL)
+  data = ASN1_STRING_get0_data(value);
+#else
+  data = ASN1_STRING_data((ASN1_STRING *) value);
+#endif /* OpenSSL 1.1.x and later */
+
+  for (i = 0; i < ASN1_STRING_length((ASN1_STRING *) value); i++) {
+    pr_signals_handle();
+
+    if (data[i] >= 0x80) {
+      return FALSE;
+    }
+  }
+
+  return TRUE;
+}
+
 static char *tls_get_cert_cn(pool *p, X509 *cert) {
   int idx = -1;
   const X509_NAME *subj_name = NULL;
@@ -3081,6 +3125,13 @@ static char *tls_get_cert_cn(pool *p, X509 *cert) {
   if (cn_asn1 == NULL) {
     pr_trace_msg(trace_channel, 12,
       "error converting CommoName attribute to ASN.1: %s", tls_get_errors());
+    errno = EPERM;
+    return NULL;
+  }
+
+  if (tls_dn_is_text_value(cn_asn1) == FALSE) {
+    tls_log("%s", "CommonName attribute has an unsupported ASN.1 type, "
+      "ignoring");
     errno = EPERM;
     return NULL;
   }
@@ -9997,6 +10048,13 @@ static int tls_cert_to_user(const char *user_name, const char *field_name) {
 
       entry = X509_NAME_get_entry(name, pos);
       data = X509_NAME_ENTRY_get_data(entry);
+
+      if (tls_dn_is_text_value(data) == FALSE) {
+        tls_log("%s", "client cert CommonName has an unsupported ASN.1 type, "
+          "ignoring");
+        continue;
+      }
+
       data_len = ASN1_STRING_length(data);
 #if OPENSSL_VERSION_NUMBER >= 0x10100000L && \
     !defined(HAVE_LIBRESSL)
@@ -10435,6 +10493,11 @@ static void tls_setup_cert_dn_environ(const char *env_prefix,
     entry_data = entry->value->data;
     entry_len = entry->value->length;
 #endif /* OpenSSL-1.1.x and later */
+
+    if (tls_dn_is_text_value(X509_NAME_ENTRY_get_data(
+        (X509_NAME_ENTRY *) entry)) == FALSE) {
+      continue;
+    }
 
     switch (nid) {
       case NID_countryName:
