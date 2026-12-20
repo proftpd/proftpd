@@ -4703,7 +4703,7 @@ static void tls_tlsext_cb(SSL *ssl, int server, int type,
             size_t name_len;
 
             name_len = (tlsext_data[0] << 8) | tlsext_data[1];
-            if (name_len > (tlsext_datalen - header_len)) {
+            if (name_len > (size_t) (tlsext_datalen - header_len)) {
               /* If the provided SNI name length exceeds the provided
                * extension length, truncate the name.  Silly client.
                */
