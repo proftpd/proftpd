@@ -306,6 +306,9 @@ int pr_privs_relinquish(const char *file, int lineno) {
     } else {
       if (root_privs > 0) {
         root_privs--;
+
+      } else if (user_privs > 0) {
+        user_privs--;
       }
     }
 
@@ -333,6 +336,9 @@ int pr_privs_relinquish(const char *file, int lineno) {
     } else {
       if (root_privs > 0) {
         root_privs--;
+
+      } else if (user_privs > 0) {
+        user_privs--;
       }
     }
 
