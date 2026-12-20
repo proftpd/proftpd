@@ -1433,11 +1433,6 @@ static void tls_info_cb(const SSL *ssl, int where, int ret) {
               ": client-initiated session renegotiation detected, "
               "aborting connection");
 
-            tls_end_sess(ctrl_ssl, session.c, 0);
-            pr_table_remove(tls_ctrl_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
-            pr_table_remove(tls_ctrl_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
-            ctrl_ssl = NULL;
-
             pr_session_disconnect(&tls_module, PR_SESS_DISCONNECT_CONFIG_ACL,
               "TLSOption AllowClientRenegotiations");
           }
@@ -1473,11 +1468,6 @@ static void tls_info_cb(const SSL *ssl, int where, int ret) {
             pr_log_pri(PR_LOG_NOTICE, MOD_TLS_VERSION
               ": client-initiated session renegotiation detected, "
               "aborting connection");
-
-            tls_end_sess(ctrl_ssl, session.c, 0);
-            pr_table_remove(tls_ctrl_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
-            pr_table_remove(tls_ctrl_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
-            ctrl_ssl = NULL;
 
             pr_session_disconnect(&tls_module, PR_SESS_DISCONNECT_CONFIG_ACL,
               "TLSOption AllowClientRenegotiations");
@@ -13001,11 +12991,6 @@ static int tls_netio_postopen_cb(pr_netio_stream_t *nstrm) {
             X509_free(ctrl_cert);
             X509_free(data_cert);
 
-            /* Properly shutdown the TLS session. */
-            tls_end_sess(ssl, session.d, 0);
-            pr_table_remove(tls_data_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
-            pr_table_remove(tls_data_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
-
             tls_log("%s", "unable to open data connection: control/data "
               "certificate mismatch");
 
@@ -13996,10 +13981,12 @@ MODRET tls_ccc(cmd_rec *cmd) {
    * The data channel, if protected, should remain so.
    */
 
+  pr_alarms_block();
   tls_end_sess(ctrl_ssl, session.c, TLS_SHUTDOWN_FL_BIDIRECTIONAL);
   pr_table_remove(tls_ctrl_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
   pr_table_remove(tls_ctrl_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
   ctrl_ssl = NULL;
+  pr_alarms_unblock();
 
   /* Remove our NetIO for the control channel. */
   pr_unregister_netio(PR_NETIO_STRM_CTRL);
@@ -16556,21 +16543,6 @@ static void tls_restart_ev(const void *event_data, void *user_data) {
   }
 
   tls_closelog();
-}
-
-static void tls_timeout_ev(const void *event_data, void *user_data) {
-
-  if (session.c != NULL &&
-      ctrl_ssl != NULL &&
-      (tls_flags & TLS_SESS_ON_CTRL)) {
-    /* Try to properly close the TLS session down on the control channel,
-     * if there is one.
-     */
-    tls_end_sess(ctrl_ssl, session.c, 0);
-    pr_table_remove(tls_ctrl_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
-    pr_table_remove(tls_ctrl_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
-    ctrl_ssl = NULL;
-  }
 }
 
 static tls_pkey_t *tls_find_pkey(server_rec *s, int flags) {
@@ -19957,17 +19929,6 @@ static int tls_sess_init(void) {
   pr_event_register(&tls_module, "core.disconnected", tls_disconnected_ev,
     NULL);
   pr_event_register(&tls_module, "core.exit", tls_exit_ev, NULL);
-
-  /* There are several timeouts which can cause the client to be disconnected;
-   * register a listener for them which can politely/cleanly shut the SSL/TLS
-   * session down before the connection is closed.
-   */
-  pr_event_register(&tls_module, "core.timeout-idle", tls_timeout_ev, NULL);
-  pr_event_register(&tls_module, "core.timeout-login", tls_timeout_ev, NULL);
-  pr_event_register(&tls_module, "core.timeout-no-transfer", tls_timeout_ev,
-    NULL);
-  pr_event_register(&tls_module, "core.timeout-session", tls_timeout_ev, NULL);
-  pr_event_register(&tls_module, "core.timeout-stalled", tls_timeout_ev, NULL);
 
   /* Add the additional features implemented by this module into the
    * list, to be displayed in response to a FEAT command.
