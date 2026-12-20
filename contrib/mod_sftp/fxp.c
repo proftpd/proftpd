@@ -9732,7 +9732,7 @@ static int fxp_handle_link(struct fxp_packet *fxp) {
   unsigned char *buf, *ptr;
   char *args, *cmd_name, *link_path, *target_path;
   const char *reason;
-  char is_symlink;
+  char is_symlink, *path = NULL;
   int have_error = FALSE, res;
   uint32_t buflen, bufsz, status_code;
   struct fxp_packet *resp;
@@ -9784,12 +9784,61 @@ static int fxp_handle_link(struct fxp_packet *fxp) {
       "empty target path given in LINK request, using '%s'", target_path);
   }
 
-  /* Make sure we use the full paths. */
-  link_path = dir_canonical_vpath(fxp->pool, link_path);
-  target_path = dir_canonical_vpath(fxp->pool, target_path);
-
   buflen = bufsz = FXP_RESPONSE_DATA_DEFAULT_SZ;
   buf = ptr = fxp_resp_buffer_alloc(fxp->pool, bufsz);
+
+  /* Make sure we use the full paths. */
+  path = dir_best_path(fxp->pool, link_path);
+  if (path == NULL) {
+    int xerrno = errno;
+
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error resolving '%s': %s", link_path, strerror(xerrno));
+
+    status_code = fxp_errno2status(xerrno, &reason);
+
+    pr_trace_msg(trace_channel, 8, "sending response: STATUS %lu '%s' "
+      "('%s' [%d])", (unsigned long) status_code, reason,
+      xerrno != EOF ? strerror(xerrno) : "End of file", xerrno);
+
+    fxp_status_write(fxp->pool, &buf, &buflen, fxp->request_id, status_code,
+      reason, NULL);
+
+    fxp_cmd_dispatch_err(cmd);
+
+    resp = fxp_packet_create(fxp->pool, fxp->channel_id);
+    resp->payload = ptr;
+    resp->payload_sz = (bufsz - buflen);
+
+    return fxp_packet_write(resp);
+  }
+  link_path = path;
+
+  path = dir_best_path(fxp->pool, target_path);
+  if (path == NULL) {
+    int xerrno = errno;
+
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "error resolving '%s': %s", target_path, strerror(xerrno));
+
+    status_code = fxp_errno2status(xerrno, &reason);
+
+    pr_trace_msg(trace_channel, 8, "sending response: STATUS %lu '%s' "
+      "('%s' [%d])", (unsigned long) status_code, reason,
+      xerrno != EOF ? strerror(xerrno) : "End of file", xerrno);
+
+    fxp_status_write(fxp->pool, &buf, &buflen, fxp->request_id, status_code,
+      reason, NULL);
+
+    fxp_cmd_dispatch_err(cmd);
+
+    resp = fxp_packet_create(fxp->pool, fxp->channel_id);
+    resp->payload = ptr;
+    resp->payload_sz = (bufsz - buflen);
+
+    return fxp_packet_write(resp);
+  }
+  target_path = path;
 
   if (is_symlink == FALSE) {
     if (pr_cmd_dispatch_phase(cmd, PRE_CMD, 0) < 0) {
@@ -9814,43 +9863,51 @@ static int fxp_handle_link(struct fxp_packet *fxp) {
 
       return fxp_packet_write(resp);
     }
-  }
 
-  cmd_name = cmd->argv[0];
-  pr_cmd_set_name(cmd, "LINK");
+    cmd_name = cmd->argv[0];
+    pr_cmd_set_name(cmd, "LINK");
 
-  if (!dir_check(fxp->pool, cmd, G_READ, target_path, NULL)) {
-    have_error = TRUE;
-  }
+    if (!dir_check(fxp->pool, cmd, G_READ, target_path, NULL)) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+       "HARDLINK from '%s' blocked by <Limit> configuration", target_path);
 
-  if (!have_error) {
-    if (!dir_check(fxp->pool, cmd, G_WRITE, link_path, NULL)) {
       have_error = TRUE;
     }
-  }
 
-  if (is_symlink) {
-    if (!have_error) {
+    if (have_error == FALSE) {
+      if (!dir_check(fxp->pool, cmd, G_WRITE, link_path, NULL)) {
+        (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "HARDLINK to '%s' blocked by <Limit> configuration", link_path);
+
+       have_error = TRUE;
+      }
+    }
+
+  } else {
+    if (have_error == FALSE) {
+      cmd_name = cmd->argv[0];
       pr_cmd_set_name(cmd, "SYMLINK");
 
       if (!dir_check(fxp->pool, cmd, G_READ, target_path, NULL)) {
+        (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+         "SYMLINK from '%s' blocked by <Limit> configuration", target_path);
+
         have_error = TRUE;
       }
+    }
 
-      if (!have_error) {
-        if (!dir_check(fxp->pool, cmd, G_WRITE, link_path, NULL)) {
-          have_error = TRUE;
-        }
+    if (have_error == FALSE) {
+      if (!dir_check(fxp->pool, cmd, G_WRITE, link_path, NULL)) {
+        (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+          "SYMLINK to '%s' blocked by <Limit> configuration", link_path);
+
+        have_error = TRUE;
       }
     }
   }
 
-  if (have_error) {
+  if (have_error == TRUE) {
     status_code = SSH2_FX_PERMISSION_DENIED;
-
-    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-      "LINK of '%s' to '%s' blocked by <Limit %s> configuration",
-      target_path, link_path, (char *) cmd->argv[0]);
 
     pr_cmd_set_name(cmd, cmd_name);
 
@@ -9871,7 +9928,7 @@ static int fxp_handle_link(struct fxp_packet *fxp) {
 
   pr_cmd_set_name(cmd, cmd_name);
 
-  if (is_symlink) {
+  if (is_symlink == TRUE) {
     res = pr_fsio_symlink(target_path, link_path);
 
   } else {
@@ -14647,7 +14704,7 @@ static int fxp_handle_stat(struct fxp_packet *fxp) {
 static int fxp_handle_symlink(struct fxp_packet *fxp) {
   unsigned char *buf, *ptr;
   char *args, *args2, *cmd_name, *link_path, *link_vpath, *target_path,
-    *target_vpath, *vpath;
+    *target_vpath, *path;
   const char *reason;
   int have_error = FALSE, res;
   uint32_t buflen, bufsz, status_code;
@@ -14710,9 +14767,8 @@ static int fxp_handle_symlink(struct fxp_packet *fxp) {
   buflen = bufsz = FXP_RESPONSE_DATA_DEFAULT_SZ;
   buf = ptr = fxp_resp_buffer_alloc(fxp->pool, bufsz);
 
-  /* Make sure we use the full paths. */
-  vpath = dir_canonical_vpath(fxp->pool, target_path);
-  if (vpath == NULL) {
+  path = dir_best_path(fxp->pool, target_path);
+  if (path == NULL) {
     int xerrno = errno;
 
     (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
@@ -14735,10 +14791,10 @@ static int fxp_handle_symlink(struct fxp_packet *fxp) {
 
     return fxp_packet_write(resp);
   }
-  target_vpath = vpath;
+  target_vpath = path;
 
-  vpath = dir_canonical_vpath(fxp->pool, link_path);
-  if (vpath == NULL) {
+  path = dir_best_path(fxp->pool, link_path);
+  if (path == NULL) {
     int xerrno = errno;
 
     (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
@@ -14761,7 +14817,7 @@ static int fxp_handle_symlink(struct fxp_packet *fxp) {
 
     return fxp_packet_write(resp);
   }
-  link_vpath = vpath;
+  link_vpath = path;
 
   /* We use a slightly different cmd_rec here, for the benefit of PRE_CMD
    * handlers such as mod_rewrite.  It is impossible for a client to
@@ -14810,8 +14866,18 @@ static int fxp_handle_symlink(struct fxp_packet *fxp) {
     ptr2 = strchr(cmd2->arg, '\t');
     if (ptr2) {
       *ptr2 = '\0';
+
       target_path = cmd2->arg;
+      path = dir_best_path(fxp->pool, target_path);
+      if (path != NULL) {
+        target_vpath = path;
+      }
+
       link_path = ptr2 + 1;
+      path = dir_best_path(fxp->pool, link_path);
+      if (path != NULL) {
+        link_vpath = path;
+      }
     }
   }
 
@@ -14819,24 +14885,26 @@ static int fxp_handle_symlink(struct fxp_packet *fxp) {
   pr_cmd_set_name(cmd, "SYMLINK");
 
   if (!dir_check(fxp->pool, cmd, G_READ, target_vpath, NULL)) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "SYMLINK from '%s' blocked by <Limit> configuration", target_path);
+
     pr_cmd_set_name(cmd, cmd_name);
     have_error = TRUE;
   }
 
-  if (!have_error &&
+  if (have_error == FALSE &&
       !dir_check(fxp->pool, cmd, G_WRITE, link_vpath, NULL)) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "SYMLINK to '%s' blocked by <Limit> configuration", link_path);
+
     pr_cmd_set_name(cmd, cmd_name);
     have_error = TRUE;
   }
 
   pr_cmd_set_name(cmd, cmd_name);
 
-  if (have_error) {
+  if (have_error == TRUE) {
     status_code = SSH2_FX_PERMISSION_DENIED;
-
-    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-      "SYMLINK of '%s' to '%s' blocked by <Limit> configuration",
-      target_path, link_path);
 
     pr_trace_msg(trace_channel, 8, "sending response: STATUS %lu '%s'",
       (unsigned long) status_code, fxp_strerror(status_code));
@@ -14854,7 +14922,6 @@ static int fxp_handle_symlink(struct fxp_packet *fxp) {
   }
 
   res = pr_fsio_symlink(target_path, link_path);
-
   if (res < 0) {
     int xerrno = errno;
 
