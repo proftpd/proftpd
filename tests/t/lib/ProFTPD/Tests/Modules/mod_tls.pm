@@ -347,6 +347,11 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
+  tls_ccc_before_timeout_idle => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
   tls_pbsz_prot_after_ccc_issue2518 => {
     order => ++$order,
     test_class => [qw(bug forking)],
@@ -10802,6 +10807,175 @@ sub tls_ccc_before_tcp_rst {
   if ($@) {
     $ex = $@ unless $ex;
   }
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_ccc_before_timeout_idle {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $cert_file = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_file = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  my $timeout_idle = 2;
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'response:20 tls:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    TimeoutIdle => $timeout_idle,
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_tls.c' => {
+        TLSEngine => 'on',
+        TLSLog => $setup->{log_file},
+        TLSRequired => 'off',
+        TLSOptions => 'EnableDiags UseImplicitSSL',
+        TLSRSACertificateFile => $cert_file,
+        TLSCACertificateFile => $ca_file,
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(1);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      my $client_opts = {
+        PeerAddr => '127.0.0.1',
+        PeerPort => $port,
+
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_NONE(),
+        SSL_verifycn_scheme => 'none',
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $IO::Socket::SSL::DEBUG = 3;
+      }
+
+      my $client = IO::Socket::SSL->new(%$client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      # Read the banner
+      my $banner = <$client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received banner: $banner";
+      }
+
+      my $cmd = "USER $setup->{user}\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      my $resp = <$client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      my $expected = "331 Password required for $setup->{user}\r\n";
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "PASS $setup->{passwd}\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: PASS ...\n";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      $expected = "230 User $setup->{user} logged in\r\n";
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "CCC\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp";
+      }
+
+      $expected = "200 Clearing control channel protection\r\n";
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      # Sleep for long enough for the TimeoutIdle timer to fire.
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Sleeping for ", $timeout_idle + 1, " secs\n";
+      }
+
+      sleep($timeout_idle + 1);
+      $client->close(SSL_fast_shutdown => 1);
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh, 15) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
 
   test_cleanup($setup, $ex);
 }
