@@ -550,7 +550,17 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
+  tls_config_tlsrenegotiate_ctrl_timeout_enforced_issue2610 => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
   tls_config_tlsrenegotiate_download => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  tls_config_tlsrenegotiate_download_timeout_enforced_issue2610 => {
     order => ++$order,
     test_class => [qw(bug forking)],
   },
@@ -16586,10 +16596,186 @@ sub tls_config_tlsrenegotiate_ctrl {
     }
   };
   if ($@) {
-    $ex = $@;
+    $ex = $@ unless $ex;
   }
 
   test_cleanup($setup->{log_file}, $ex);
+}
+
+sub tls_config_tlsrenegotiate_ctrl_timeout_enforced_issue2610 {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # Number of seconds before renegotiating ctrl session
+  my $ctrl_reneg = 2;
+  my $reneg_timeout = 1;
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'timer:20 tls:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_tls.c' => {
+        TLSEngine => 'on',
+        TLSLog => $setup->{log_file},
+        TLSOptions => 'AllowClientRenegotiation EnableDiags',
+        TLSRequired => 'on',
+        TLSRSACertificateFile => $server_cert,
+        TLSCACertificateFile => $ca_cert,
+
+        TLSRenegotiate => "required on ctrl $ctrl_reneg timeout $reneg_timeout",
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # Make sure we do not use TLSv1.3 here.
+      my $ssl_opts = {
+        SSL_version => 'TLSv1_2',
+      };
+
+      my $client_opts = {
+        Croak => 1,
+        Encryption => 'E',
+        Port => $port,
+        SSL_Client_Certificate => $ssl_opts,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 2;
+      }
+
+      my $client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      unless ($client->login($setup->{user}, $setup->{passwd})) {
+        die("Can't login: ", $client->last_message());
+      }
+
+      # Sleep for longer than the ctrl renegotiation time, AND the renegotiation
+      # timeout, then use NOOP.
+      my $timeout = $ctrl_reneg + $reneg_timeout + 1;
+
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Sleeping for $timeout secs\n";
+      }
+      sleep($timeout);
+
+      eval { $client->quot('NOOP') };
+      unless ($@) {
+        die("NOOP succeeded unexpectedly");
+      }
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh, 15) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $reneg_ok = 0;
+      my $timeout_ok = 0;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /requested TLS renegotiation timed out on control channel/) {
+          $timeout_ok = 1;
+        }
+
+        if ($line =~ /SSL\/TLS sessions renegotiated: (\d+)/) {
+          my $count = $1;
+
+          if ($count == 0) {
+            $reneg_ok = 1;
+          }
+        }
+
+        if ($reneg_ok && $timeout_ok) {
+          last;
+        }
+      }
+      close($fh);
+
+      $self->assert($reneg_ok,
+        test_msg("Did not see expected number of session renegotiations"));
+      $self->assert($timeout_ok,
+        test_msg("Did not see expected TLSLog message"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
 }
 
 sub tls_config_tlsrenegotiate_download {
@@ -16776,6 +16962,246 @@ sub tls_config_tlsrenegotiate_download {
 
       $self->assert($ok,
         test_msg("Did not see expected number of session renegotiations"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup->{log_file}, $ex);
+}
+
+sub tls_data_xfer_with_delay_cb {
+  my $func_name = shift;
+  my $data = shift;
+  my $data_len = shift;
+  my $total_len = shift;
+  my $user_data = shift;
+
+  if ($total_len > 0 &&
+      $total_len % 1024 == 0) {
+    if ($ENV{TEST_VERBOSE}) {
+      print STDERR "# Sleeping 3 secs after transferring $total_len bytes\n";
+    }
+
+    sleep(3);
+  }
+}
+
+sub tls_data_xfer_close_cb {
+  my $func_name = shift;
+  my $data = shift;
+  my $data_len = shift;
+  my $total_len = shift;
+  my $user_data = shift;
+
+  return undef;
+}
+
+sub tls_config_tlsrenegotiate_download_timeout_enforced_issue2610 {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  # Number of KB before renegotiating data session
+  my $data_reneg = 1;
+
+  # Make a file large enough to trigger the renegotiation
+  my $download_file = File::Spec->rel2abs("$tmpdir/download.dat");
+  if (open(my $fh, "> $download_file")) {
+    print $fh "AbCd" x 1024;
+
+    unless (close($fh)) {
+      die("Can't write $download_file: $!");
+    }
+
+  } else {
+    die("Can't open $download_file: $!");
+  }
+
+  my $test_file = File::Spec->rel2abs("$tmpdir/test.dat");
+
+  # Number of seconds to perform the renegotiation
+  my $reneg_timeout = 1;
+
+  my $timeout_idle = 25;
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'timer:20 tls:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    SocketOptions => 'sndbuf 1024',
+
+    # Try to prevent TimeoutIdle from interfering with this test
+    TimeoutIdle => $timeout_idle,
+
+    TransferRate => 'RETR 1',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_tls.c' => {
+        TLSEngine => 'on',
+        TLSLog => $setup->{log_file},
+        TLSOptions => 'AllowClientRenegotiations EnableDiags',
+        TLSRequired => 'on',
+        TLSRSACertificateFile => $server_cert,
+        TLSCACertificateFile => $ca_cert,
+
+        TLSRenegotiate => "required on data $data_reneg timeout $reneg_timeout",
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Give the server a chance to start up
+      sleep(2);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # Make sure we do not use TLSv1.3 here.
+      my $ssl_opts = {
+        SSL_version => 'TLSv1_2',
+      };
+
+      my $client_opts = {
+        Buffer => 512,
+        Croak => 1,
+        Encryption => 'E',
+        Port => $port,
+        ReuseSession => 1,
+        SSL_Client_Certificate => $ssl_opts,
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $client_opts->{Debug} = 2;
+      }
+
+      my $client = Net::FTPSSL->new('127.0.0.1', $client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      unless ($client->login($setup->{user}, $setup->{passwd})) {
+        die("Can't login: " . $client->last_message());
+      }
+
+      unless ($client->binary()) {
+        die("Can't set binary transfer mode: " . $client->last_message());
+      }
+
+      $client->set_callback(\&tls_data_xfer_with_delay_cb,
+        \&tls_data_xfer_close_cb);
+      eval { $client->get($download_file, $test_file) };
+      unless ($@) {
+        die("Download succeeded unexpectedly");
+      }
+
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Sleeping for ", $reneg_timeout + 1, " secs\n";
+      }
+
+      # Allow the renegotiation timeout to fire
+      sleep($reneg_timeout + 1);
+
+      eval { $client->quot('NOOP') };
+      unless ($@) {
+        die("NOOP succeeded unexpectedly");
+      }
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh, 30) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $reneg_ok = 0;
+      my $timeout_ok = 0;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /requested TLS renegotiation timed out on data channel/) {
+          $timeout_ok = 1;
+        }
+
+        if ($line =~ /SSL\/TLS sessions renegotiated: (\d+)/) {
+          my $count = $1;
+
+          if ($count == 0) {
+            $reneg_ok = 1;
+          }
+        }
+
+        if ($reneg_ok && $timeout_ok) {
+          last;
+        }
+      }
+      close($fh);
+
+      $self->assert($reneg_ok,
+        test_msg("Did not see expected number of session renegotiations"));
+      $self->assert($timeout_ok,
+        test_msg("Did not see expected TLSLog message"));
 
     } else {
       die("Can't read $setup->{log_file}: $!");

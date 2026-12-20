@@ -728,6 +728,7 @@ static off_t tls_data_renegotiate_current = 0;
  * shutdown.  The default is 30 seconds.
  */
 static int tls_renegotiate_timeout = 30;
+static int tls_renegotiate_timeout_timer_id = -1;
 
 /* Is client acceptance of a requested renegotiation required? */
 static unsigned char tls_renegotiate_required = FALSE;
@@ -4383,7 +4384,8 @@ static void tls_clean_pkeys(void) {
 
 #if OPENSSL_VERSION_NUMBER > 0x000907000L
 static int tls_renegotiate_timeout_cb(CALLBACK_FRAME) {
-  if ((tls_flags & TLS_SESS_ON_CTRL) &&
+  if (ctrl_ssl != NULL &&
+      (tls_flags & TLS_SESS_ON_CTRL) &&
       (tls_flags & TLS_SESS_CTRL_RENEGOTIATING)) {
     int ctrl_renegotiated = FALSE;
 
@@ -4410,10 +4412,9 @@ static int tls_renegotiate_timeout_cb(CALLBACK_FRAME) {
     } else if (tls_renegotiate_required == TRUE) {
       tls_log("%s", "requested TLS renegotiation timed out on control channel");
       tls_log("%s", "shutting down control channel TLS session");
-      tls_end_sess(ctrl_ssl, session.c, 0);
-      pr_table_remove(tls_ctrl_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
-      pr_table_remove(tls_ctrl_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
-      ctrl_ssl = NULL;
+
+      pr_session_disconnect(&tls_module, PR_SESS_DISCONNECT_TIMEOUT,
+        "TLSRenegotiate");
     }
   }
 
@@ -4447,11 +4448,17 @@ static int tls_renegotiate_timeout_cb(CALLBACK_FRAME) {
     } else if (tls_renegotiate_required == TRUE) {
       tls_log("%s", "requested TLS renegotiation timed out on data channel");
       tls_log("%s", "shutting down data channel TLS session");
-      tls_end_sess(ssl, session.d, 0);
-      pr_table_remove(tls_data_rd_nstrm->notes, TLS_NETIO_NOTE, NULL);
-      pr_table_remove(tls_data_wr_nstrm->notes, TLS_NETIO_NOTE, NULL);
+
+      pr_session_disconnect(&tls_module, PR_SESS_DISCONNECT_TIMEOUT,
+        "TLSRenegotiate");
     }
   }
+
+  /* Clean up the associated timer ID here, since this timer can happen
+   * anywhere in the code, and we are not asking for this timer to be
+   * restarted.
+   */
+  tls_renegotiate_timeout_timer_id = -1;
 
   return 0;
 }
@@ -4478,6 +4485,14 @@ static int tls_ctrl_renegotiate_cb(CALLBACK_FRAME) {
           if (SSL_key_update(ctrl_ssl, SSL_KEY_UPDATE_REQUESTED) != 1) {
             tls_log("error requesting TLS key update on control channel: %s",
               tls_get_errors());
+          }
+
+          if (tls_renegotiate_timeout > 0) {
+            if (tls_renegotiate_timeout_timer_id < 0) {
+              tls_renegotiate_timeout_timer_id = pr_timer_add(
+                tls_renegotiate_timeout, -1, &tls_module,
+                tls_renegotiate_timeout_cb, "SSL/TLS renegotiation timeout");
+            }
           }
 
         } else {
@@ -4508,6 +4523,14 @@ static int tls_ctrl_renegotiate_cb(CALLBACK_FRAME) {
           if (SSL_renegotiate(ctrl_ssl) != 1) {
             tls_log("error requesting TLS renegotiation on control channel: %s",
               tls_get_errors());
+          }
+
+          if (tls_renegotiate_timeout > 0) {
+            if (tls_renegotiate_timeout_timer_id < 0) {
+              tls_renegotiate_timeout_timer_id = pr_timer_add(
+                tls_renegotiate_timeout, -1, &tls_module,
+                tls_renegotiate_timeout_cb, "SSL/TLS renegotiation timeout");
+            }
           }
         }
       }
@@ -13142,8 +13165,11 @@ static void tls_data_renegotiate(SSL *ssl) {
             tls_get_errors());
         }
 
-        pr_timer_add(tls_renegotiate_timeout, -1, &tls_module,
-          tls_renegotiate_timeout_cb, "SSL/TLS renegotiation timeout");
+        if (tls_renegotiate_timeout_timer_id < 0) {
+          tls_renegotiate_timeout_timer_id = pr_timer_add(
+            tls_renegotiate_timeout, -1, &tls_module,
+            tls_renegotiate_timeout_cb, "SSL/TLS renegotiation timeout");
+        }
       }
     }
   }
@@ -17288,8 +17314,18 @@ static void tls_lookup_renegotiate(server_rec *s) {
     tls_renegotiate_required = renegotiate_required;
 
     /* Set any control channel renegotiation timers, if need be. */
-    pr_timer_add(ctrl_timeout ? ctrl_timeout : tls_ctrl_renegotiate_timeout,
-      -1, &tls_module, tls_ctrl_renegotiate_cb, "SSL/TLS renegotiation");
+    if (ctrl_timeout > 0 ||
+        tls_ctrl_renegotiate_timeout > 0) {
+      int timeout;
+
+      timeout = ctrl_timeout;
+      if (timeout == 0) {
+        timeout = tls_ctrl_renegotiate_timeout;
+      }
+
+      pr_timer_add(timeout, -1, &tls_module, tls_ctrl_renegotiate_cb,
+        "SSL/TLS renegotiation");
+    }
   }
 #endif
 }
