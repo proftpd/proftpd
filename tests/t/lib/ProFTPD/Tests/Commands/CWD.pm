@@ -214,7 +214,7 @@ sub cwd_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_abs_symlink {
@@ -311,7 +311,7 @@ sub cwd_abs_symlink {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_abs_symlink_chrooted_bug4219 {
@@ -427,7 +427,7 @@ sub cwd_abs_symlink_chrooted_bug4219 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_rel_symlink {
@@ -537,7 +537,7 @@ sub cwd_rel_symlink {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_rel_symlink_chrooted_bug4219 {
@@ -649,7 +649,7 @@ sub cwd_rel_symlink_chrooted_bug4219 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_fails_enoent {
@@ -734,7 +734,7 @@ sub cwd_fails_enoent {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_fails_eperm {
@@ -835,7 +835,7 @@ sub cwd_fails_eperm {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_fails_enotdir {
@@ -927,7 +927,7 @@ sub cwd_fails_enotdir {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_fails_abs_symlink_enotdir {
@@ -1028,7 +1028,7 @@ sub cwd_fails_abs_symlink_enotdir {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_fails_abs_symlink_enotdir_chrooted_bug4219 {
@@ -1140,7 +1140,7 @@ sub cwd_fails_abs_symlink_enotdir_chrooted_bug4219 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_fails_rel_symlink_enotdir {
@@ -1251,7 +1251,7 @@ sub cwd_fails_rel_symlink_enotdir {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_fails_rel_symlink_enotdir_chrooted_bug4219 {
@@ -1364,7 +1364,7 @@ sub cwd_fails_rel_symlink_enotdir_chrooted_bug4219 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub xcwd_ok {
@@ -1454,7 +1454,7 @@ sub xcwd_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_symlinks_traversing_bug3297 {
@@ -1639,7 +1639,7 @@ sub cwd_symlinks_traversing_bug3297 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{config_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_symlinks_oneshot_bug3297 {
@@ -1797,7 +1797,7 @@ sub cwd_symlinks_oneshot_bug3297 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_long_path_bug3730 {
@@ -1880,7 +1880,7 @@ sub cwd_long_path_bug3730 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_tilde_ok {
@@ -1970,7 +1970,7 @@ sub cwd_tilde_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_tilde_user_ok {
@@ -2087,7 +2087,7 @@ sub cwd_tilde_user_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_tilde_chrooted_bug3785 {
@@ -2190,7 +2190,7 @@ sub cwd_tilde_chrooted_bug3785 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub cwd_tilde_user_chrooted_bug3785 {
@@ -2309,7 +2309,7 @@ sub cwd_tilde_user_chrooted_bug3785 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 1;

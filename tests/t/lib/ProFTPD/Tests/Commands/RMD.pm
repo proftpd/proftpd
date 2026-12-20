@@ -184,7 +184,7 @@ sub rmd_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_abs_symlink {
@@ -293,7 +293,7 @@ sub rmd_abs_symlink {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_abs_symlink_chrooted_bug4219 {
@@ -404,7 +404,7 @@ sub rmd_abs_symlink_chrooted_bug4219 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_rel_symlink {
@@ -517,7 +517,7 @@ sub rmd_rel_symlink {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_rel_symlink_chrooted_bug4219 {
@@ -632,7 +632,7 @@ sub rmd_rel_symlink_chrooted_bug4219 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_fails_enoent {
@@ -717,7 +717,7 @@ sub rmd_fails_enoent {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_fails_eperm {
@@ -812,7 +812,7 @@ sub rmd_fails_eperm {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_fails_enotdir {
@@ -903,7 +903,7 @@ sub rmd_fails_enotdir {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_fails_enotempty {
@@ -997,7 +997,7 @@ sub rmd_fails_enotempty {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_fails_eloop {
@@ -1093,7 +1093,7 @@ sub rmd_fails_eloop {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_fails_abs_symlink_enoent {
@@ -1203,7 +1203,7 @@ sub rmd_fails_abs_symlink_enoent {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_fails_abs_symlink_enoent_chrooted_bug4219 {
@@ -1315,7 +1315,7 @@ sub rmd_fails_abs_symlink_enoent_chrooted_bug4219 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_fails_rel_symlink_enoent {
@@ -1430,7 +1430,7 @@ sub rmd_fails_rel_symlink_enoent {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_fails_rel_symlink_enoent_chrooted_bug4219 {
@@ -1547,7 +1547,7 @@ sub rmd_fails_rel_symlink_enoent_chrooted_bug4219 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub xrmd_ok {
@@ -1627,7 +1627,7 @@ sub xrmd_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub rmd_with_spaces {
@@ -1711,7 +1711,7 @@ sub rmd_with_spaces {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 1;

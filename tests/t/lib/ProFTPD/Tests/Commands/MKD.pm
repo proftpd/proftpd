@@ -223,7 +223,7 @@ sub mkd_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_fails_abs_symlink_new {
@@ -427,7 +427,7 @@ sub mkd_fails_abs_symlink_new_chrooted_bug4219 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_fails_rel_symlink_new {
@@ -526,7 +526,7 @@ sub mkd_fails_rel_symlink_new {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_fails_rel_symlink_new_chrooted_bug4219 {
@@ -627,7 +627,7 @@ sub mkd_fails_rel_symlink_new_chrooted_bug4219 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_umask_one_param_ok {
@@ -716,7 +716,7 @@ sub mkd_umask_one_param_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_umask_two_params_ok {
@@ -805,7 +805,7 @@ sub mkd_umask_two_params_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_with_spaces_ok {
@@ -887,7 +887,7 @@ sub mkd_with_spaces_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_utf8_with_spaces_ok {
@@ -979,7 +979,7 @@ sub mkd_utf8_with_spaces_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_chrooted_ok {
@@ -1068,7 +1068,7 @@ sub mkd_chrooted_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_chrooted_with_cwd_ok {
@@ -1171,7 +1171,7 @@ sub mkd_chrooted_with_cwd_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_sgid_umask_one_param_ok {
@@ -1284,7 +1284,7 @@ sub mkd_sgid_umask_one_param_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_sgid_umask_two_params_ok {
@@ -1397,7 +1397,7 @@ sub mkd_sgid_umask_two_params_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_fails_enoent {
@@ -1485,7 +1485,7 @@ sub mkd_fails_enoent {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_fails_eperm {
@@ -1582,7 +1582,7 @@ sub mkd_fails_eperm {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_fails_eexists {
@@ -1664,7 +1664,7 @@ sub mkd_fails_eexists {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub xmkd_ok {
@@ -1746,7 +1746,7 @@ sub xmkd_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_digits_ok {
@@ -1835,7 +1835,7 @@ sub mkd_digits_ok {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_embedded_cr_bug4167 {
@@ -1924,7 +1924,7 @@ sub mkd_embedded_cr_bug4167 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_embedded_lf_bug4167 {
@@ -2094,7 +2094,7 @@ sub mkd_embedded_lf_bug4167 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_already_exists_issue1639 {
@@ -2195,7 +2195,7 @@ sub mkd_already_exists_issue1639 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub mkd_umask_issue721 {
@@ -2290,7 +2290,7 @@ sub mkd_umask_issue721 {
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 1;
