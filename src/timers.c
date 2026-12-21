@@ -74,8 +74,10 @@ static int timer_cmp(struct timer *t1, struct timer *t2) {
 }
 
 static void timer_cleanup(void *user_data) {
+  timer_pool = NULL;
   timers = NULL;
   free_timers = NULL;
+  recycled = NULL;
 }
 
 /* This function does the work of iterating through the list of registered
@@ -87,15 +89,16 @@ static int process_timers(int elapsed) {
   struct timer *t = NULL, *next = NULL;
   int res = 0;
 
+  if (timers == NULL) {
+    return 0;
+  }
+
   if (recycled == NULL) {
     recycled = xaset_create(timer_pool, NULL);
   }
 
   if (elapsed == 0 &&
       recycled->xas_list == NULL) {
-    if (timers == NULL) {
-      return 0;
-    }
 
     if (timers->xas_list != NULL) {
       /* The value we return is a proposed timeout, for the next call to
@@ -624,6 +627,7 @@ void timers_init(void) {
   /* Reset the timer pool. */
   if (timer_pool != NULL) {
     destroy_pool(timer_pool);
+    timer_pool = NULL;
   }
 
   timer_pool = make_sub_pool(permanent_pool);
