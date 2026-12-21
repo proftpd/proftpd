@@ -106,7 +106,12 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
-  copy_config_limit_write_symlinks_issue2374 => {
+  copy_config_limit_read_src_symlinks_issue2374 => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  copy_config_limit_write_dst_symlinks_issue2374 => {
     order => ++$order,
     test_class => [qw(bug forking)],
   },
@@ -2042,7 +2047,138 @@ EOC
   test_cleanup($setup, $ex);
 }
 
-sub copy_config_limit_write_symlinks_issue2374 {
+sub copy_config_limit_read_src_symlinks_issue2374 {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'copy');
+
+  my $secret_dir = File::Spec->rel2abs("$tmpdir/secret.d");
+  mkpath($secret_dir);
+
+  my $src_text = 'Hello, World!';
+  my $src_file = File::Spec->rel2abs("$secret_dir/foo.txt");
+  if (open(my $fh, "> $src_file")) {
+    print $fh "$src_text\n";
+
+    unless (close($fh)) {
+      die("Can't write $src_file: $!");
+    }
+
+  } else {
+    die("Can't open $src_file: $!");
+  }
+
+  if ($< == 0) {
+    unless (chown($setup->{uid}, $setup->{gid}, $secret_dir, $src_file)) {
+      die("Can't set owner of $secret_dir, $src_file to $setup->{uid}/$setup->{gid}: $!");
+    }
+  }
+
+  my $src_symlink = File::Spec->rel2abs("$setup->{home_dir}/src.lnk");
+  unless (symlink($src_file, $src_symlink)) {
+    die("Can't symlink $src_symlink to $src_file: $!");
+  }
+
+  my $dst_file = File::Spec->rel2abs("$setup->{home_dir}/bar.txt");
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Directory $secret_dir>
+  <Limit READ>
+    DenyAll
+  </Limit>
+</Directory>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      eval { $client->site('COPY', 'src.lnk', 'bar.txt') };
+      unless ($@) {
+        die("SITE COPY succeeded unexpectedly");
+      }
+
+      my $resp_code = $client->response_code();
+      my $resp_msg = $client->response_msg();
+      $client->quit();
+
+      my $expected = 550;
+      $self->assert($expected == $resp_code,
+        test_msg("Expected response code $expected, got $resp_code"));
+
+      $expected = 'src.lnk: Operation not permitted';
+      $self->assert($expected eq $resp_msg,
+        test_msg("Expected response message '$expected', got '$resp_msg'"));
+
+      $self->assert(!-f $dst_file,
+        test_msg("File $dst_file exists unexpectedly"));
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub copy_config_limit_write_dst_symlinks_issue2374 {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
   my $setup = test_setup($tmpdir, 'copy');
