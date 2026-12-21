@@ -620,7 +620,7 @@ MODRET copy_copy(cmd_rec *cmd) {
       return PR_ERROR(cmd);
     }
 
-    from = dir_canonical_vpath(cmd->tmp_pool, decoded_path);
+    from = dir_best_path(cmd->tmp_pool, decoded_path);
 
     decoded_path = pr_fs_decode_path2(cmd->tmp_pool, cmd->argv[3],
       FSIO_DECODE_FL_TELL_ERRORS);
