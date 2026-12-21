@@ -43,6 +43,17 @@
 # define PRIO_MAX	20
 #endif
 
+/* Largest value representable in an off_t; used for checking the transfer
+ * ranges sent by the client.
+ */
+#if SIZEOF_OFF_T == SIZEOF_LONG_LONG
+# define XFER_MAX_OFF_T		LLONG_MAX
+#elif SIZEOF_OFF_T == SIZEOF_LONG
+# define XFER_MAX_OFF_T		LONG_MAX
+#else
+# define XFER_MAX_OFF_T		INT_MAX
+#endif
+
 extern module auth_module;
 extern pid_t mpid;
 extern pr_response_t *resp_err_list;
@@ -2712,6 +2723,23 @@ MODRET xfer_rang(cmd_rec *cmd) {
    *
    * For consistency, we store offset+len, rather than start/end positions.
    */
+
+  /* Since the end position is inclusive, the range length is end - start + 1,
+   * and the end of the range is end + 1.  parse_offset() only tells us that
+   * the positions themselves fit in an off_t (Issue #2286), so refuse an end
+   * position for which that length, and the offsets computed from it, would
+   * not.
+   */
+  if (range_end > (XFER_MAX_OFF_T - 1)) {
+    pr_log_debug(DEBUG9, "rejecting RANG: end %" PR_LU " too large",
+      (pr_off_t) range_end);
+    pr_response_add_err(R_501, _("RANG end position too large"));
+
+    pr_cmd_set_errno(cmd, EINVAL);
+    errno = EINVAL;
+    return PR_ERROR(cmd);
+  }
+
   session.range_start = range_start;
   session.range_len = (range_end - range_start + 1);
 
