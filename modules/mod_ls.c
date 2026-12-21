@@ -526,7 +526,7 @@ static int listfile(cmd_rec *cmd, pool *p, const char *resp_code,
   struct tm *t = NULL;
   char suffix[2];
   int hidden = 0;
-  char *filename, *ptr;
+  char *filename = NULL, *ptr = NULL;
   size_t namelen;
 
   /* Note that listfile() expects to be given the file name, NOT the path.
@@ -2146,7 +2146,7 @@ static int dolist(cmd_rec *cmd, const char *opt, const char *resp_code,
       pbuffer[i] = '\0';
 
       pw = pr_auth_getpwnam(cmd->tmp_pool, i ? pbuffer : session.user);
-      if (pw) {
+      if (pw != NULL) {
         pr_snprintf(pbuffer, sizeof(pbuffer), "%s%s", pw->pw_dir, p);
 
       } else {
@@ -2424,14 +2424,14 @@ static int dolist(cmd_rec *cmd, const char *opt, const char *resp_code,
     if (ls_perms_full(cmd->tmp_pool, cmd, ".", NULL)) {
 
       if (opt_d) {
-        if (listfile(cmd, NULL, resp_code, ".") < 0) {
+        if (listfile(cmd, cmd->tmp_pool, resp_code, ".") < 0) {
           ls_terminate();
           return -1;
         }
 
       } else {
         list_ndepth.curr++;
-        if (listdir(cmd, NULL, resp_code, ".") < 0) {
+        if (listdir(cmd, cmd->tmp_pool, resp_code, ".") < 0) {
           ls_terminate();
           return -1;
         }
