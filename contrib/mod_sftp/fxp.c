@@ -290,19 +290,24 @@ static size_t fxp_packet_data_allocsz = 0;
 
 #if !defined(FXP_RESPONSE_NAME_DEFAULT_SZ)
 # define FXP_RESPONSE_NAME_DEFAULT_SZ		FXP_RESPONSE_DATA_DEFAULT_SZ
-#endif
+#endif /* FXP_RESPONSE_NAME_DEFAULT_SZ */
 
 #define FXP_MAX_PACKET_LEN			(1024 * 512)
 
 /* Maximum number of SFTP extended attributes we accept at one time. */
-#ifndef FXP_MAX_EXTENDED_ATTRIBUTES
+#if !defined(FXP_MAX_EXTENDED_ATTRIBUTES)
 # define FXP_MAX_EXTENDED_ATTRIBUTES		100
-#endif
+#endif /* FXP_MAX_EXTENDED_ATTRIBUTES */
 
 /* Maximum length of SFTP extended attribute name OR value. */
-#ifndef FXP_MAX_EXTENDED_ATTR_LEN
+#if !defined(FXP_MAX_EXTENDED_ATTR_LEN)
 # define FXP_MAX_EXTENDED_ATTR_LEN		1024
-#endif
+#endif /* FXP_MAX_EXTENDED_ATTR_LEN */
+
+/* Maximum number of UIDs or GIDs accepted in extension requests. */
+#if !defined(FXP_MAX_EXT_ID_COUNT)
+# define FXP_MAX_EXT_ID_COUNT			128
+#endif /* FXP_MAX_EXT_ID_COUNT */
 
 struct fxp_extpair {
   char *ext_name;
@@ -7769,7 +7774,7 @@ static int fxp_handle_ext_fsetxattr(struct fxp_packet *fxp, cmd_rec *cmd,
 #endif /* PR_USE_XATTR */
 
 static int fxp_handle_ext_user_group_names(struct fxp_packet *fxp) {
-  unsigned int uid_count, gid_count;
+  unsigned int uid_count, uid_resolved = 0, gid_count, gid_resolved = 0;
   uint32_t uid_datalen, user_nameslen, user_namessz;
   unsigned char *uid_data, *user_names, *user_names_ptr;
   uint32_t gid_datalen, group_nameslen, group_namessz;
@@ -7791,6 +7796,20 @@ static int fxp_handle_ext_user_group_names(struct fxp_packet *fxp) {
   gid_count = gid_datalen / sizeof(uint32_t);
   pr_trace_msg(trace_channel, 19, "client requested names for %u GID%s",
     gid_count, gid_count != 1 ? "s" : "");
+
+  if (uid_count > FXP_MAX_EXT_ID_COUNT) {
+    pr_trace_msg(trace_channel, 9,
+      "UID count to resolve (%u) exceeds maximum (%u), handling only %u",
+      uid_count, (unsigned int) FXP_MAX_EXT_ID_COUNT,
+      (unsigned int) FXP_MAX_EXT_ID_COUNT);
+  }
+
+  if (gid_count > FXP_MAX_EXT_ID_COUNT) {
+    pr_trace_msg(trace_channel, 9,
+      "GID count to resolve (%u) exceeds maximum (%u), handling only %u",
+      gid_count, (unsigned int) FXP_MAX_EXT_ID_COUNT,
+      (unsigned int) FXP_MAX_EXT_ID_COUNT);
+  }
 
   if (uid_datalen > 0) {
     user_namessz = user_nameslen = FXP_PACKET_DATA_DEFAULT_SZ;
@@ -7821,8 +7840,12 @@ static int fxp_handle_ext_user_group_names(struct fxp_packet *fxp) {
         name);
     }
 
-    sftp_msg_write_data(&user_names, &user_nameslen,
-      (const unsigned char *) name, strlen(name), TRUE);
+    if (uid_resolved <= FXP_MAX_EXT_ID_COUNT) {
+      sftp_msg_write_data(&user_names, &user_nameslen,
+        (const unsigned char *) name, strlen(name), TRUE);
+    }
+
+    uid_resolved++;
   }
 
   if (gid_datalen > 0) {
@@ -7854,8 +7877,12 @@ static int fxp_handle_ext_user_group_names(struct fxp_packet *fxp) {
         name);
     }
 
-    sftp_msg_write_data(&group_names, &group_nameslen,
-      (const unsigned char *) name, strlen(name), TRUE);
+    if (gid_resolved <= FXP_MAX_EXT_ID_COUNT) {
+      sftp_msg_write_data(&group_names, &group_nameslen,
+        (const unsigned char *) name, strlen(name), TRUE);
+    }
+
+    gid_resolved++;
   }
 
   buflen = bufsz = (FXP_PACKET_DATA_DEFAULT_SZ * 2);
