@@ -229,6 +229,11 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
+  list_opt_R_showsymlinks_off_symlink_cycle => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
   list_option_parsing => {
     order => ++$order,
     test_class => [qw(bug forking)],
@@ -6050,6 +6055,161 @@ sub list_opt_R_rel_symlinked_file_bug3719 {
   # Stop server
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub list_opt_R_showsymlinks_off_symlink_cycle {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cmds');
+
+  my $test_dir = File::Spec->rel2abs("$tmpdir/sub.d");
+  mkpath($test_dir);
+
+  my $test_file = File::Spec->rel2abs("$test_dir/test.txt");
+  if (open(my $fh, "> $test_file")) {
+    close($fh);
+
+  } else {
+    die("Can't open $test_file: $!");
+  }
+
+  # Now create a directory symlink, in the subdirectory, pointing to its
+  # parent directory by absolute path (symlinks to '.' or '..' are already
+  # skipped, see Bug#3719).  With "ShowSymlinks off", symlinks are followed,
+  # and this cycle would make proftpd recurse endlessly.
+
+  my $home_dir = File::Spec->rel2abs($setup->{home_dir});
+  my $test_symlink = File::Spec->rel2abs("$test_dir/home.d");
+  unless (symlink($home_dir, $test_symlink)) {
+    die("Can't symlink '$home_dir' to '$test_symlink': $!");
+  }
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    # Needed for emitting the expected log message
+    DebugLevel => 8,
+
+    ShowSymlinks => 'off',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      my $conn = $client->list_raw("-R");
+      unless ($conn) {
+        die("LIST failed: " . $client->response_code() . " " .
+          $client->response_msg());
+      }
+
+      my $buf;
+      my $tmp;
+
+      my $res = $conn->read($tmp, 32768, 25);
+      while ($res) {
+        $buf .= $tmp;
+        $tmp = undef;
+
+        $res = $conn->read($tmp, 32768, 25);
+      }
+
+      eval { $conn->close() };
+
+      my $resp_code = $client->response_code();
+      my $resp_msg = $client->response_msg();
+      $self->assert_transfer_ok($resp_code, $resp_msg);
+
+      $client->quit();
+
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# data:\n$buf";
+      }
+
+      # The directory reached again through the symlink is not listed again,
+      # so the test file appears only once.
+      my $count = () = $buf =~ /test\.txt/g;
+      $self->assert($count == 1,
+        test_msg("Expected test.txt to be listed once, got $count"));
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $ok = 0;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /skipping already\-listed directory/) {
+          $ok = 1;
+          last;
+        }
+      }
+
+      close($fh);
+      $self->assert($ok, test_msg("Did not see expected debug logging message"));
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
 
   test_cleanup($setup, $ex);
 }
