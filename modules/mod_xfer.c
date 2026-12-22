@@ -33,16 +33,6 @@
 # include <sys/sendfile.h>
 #endif
 
-/* Minimum priority a process can have. */
-#ifndef PRIO_MIN
-# define PRIO_MIN	-20
-#endif
-
-/* Maximum priority a process can have.  */
-#ifndef PRIO_MAX
-# define PRIO_MAX	20
-#endif
-
 /* Unfortunately, POSIX standards do not include OFF_T_MAX, so we have to
  * determine what such a value would be ourselves.
  */
