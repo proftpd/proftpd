@@ -5511,7 +5511,7 @@ int core_chmod(cmd_rec *cmd, const char *path, mode_t mode) {
 
 MODRET core_chdir(cmd_rec *cmd, char *ndir) {
   char *dir, *orig_dir, *cdir;
-  int xerrno = 0;
+  int allowed_access = TRUE, xerrno = 0;
   config_rec *c = NULL, *cdpath;
   unsigned char show_symlinks = TRUE, *ptr = NULL;
   struct stat st;
@@ -5523,7 +5523,7 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
     show_symlinks = *ptr;
   }
 
-  if (show_symlinks) {
+  if (show_symlinks == TRUE) {
     int use_cdpath = FALSE;
 
     dir = dir_realpath(cmd->tmp_pool, ndir);
@@ -5531,12 +5531,10 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
       use_cdpath = TRUE;
     }
 
-    if (!use_cdpath) {
-      int allowed_access = TRUE;
-
+    if (use_cdpath == FALSE) {
       allowed_access = dir_check_full(cmd->tmp_pool, cmd, cmd->group, dir,
         NULL);
-      if (!allowed_access) {
+      if (allowed_access == FALSE) {
         use_cdpath = TRUE;
       }
     }
@@ -5547,7 +5545,7 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
       use_cdpath = TRUE;
     }
 
-    if (use_cdpath) {
+    if (use_cdpath == TRUE) {
       for (cdpath = find_config(main_server->conf, CONF_PARAM, "CDPath", TRUE);
           cdpath != NULL;
           cdpath = find_config_next(cdpath, cdpath->next, CONF_PARAM, "CDPath", TRUE)) {
@@ -5570,6 +5568,11 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
           xerrno = errno;
         }
 
+        if (allowed_access == FALSE) {
+          pr_log_debug(DEBUG8, "%s command denied by <Limit> configuration",
+            (char *) cmd->argv[0]);
+        }
+
         pr_response_add_err(R_550, "%s: %s", orig_dir, strerror(xerrno));
 
         pr_cmd_set_errno(cmd, xerrno);
@@ -5590,8 +5593,6 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
     }
 
     if (use_cdpath == FALSE) {
-      int allowed_access = TRUE;
-
       allowed_access = dir_check_full(cmd->tmp_pool, cmd, cmd->group, dir,
         NULL);
       if (allowed_access == FALSE) {
@@ -5626,6 +5627,11 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
       if (cdpath == NULL) {
         if (xerrno == 0) {
           xerrno = errno;
+        }
+
+        if (allowed_access == FALSE) {
+          pr_log_debug(DEBUG8, "%s command denied by <Limit> configuration",
+            (char *) cmd->argv[0]);
         }
 
         pr_response_add_err(R_550, "%s: %s", orig_dir, strerror(xerrno));
@@ -5795,7 +5801,7 @@ MODRET core_rmd(cmd_rec *cmd) {
   if (!dir_check_canon(cmd->tmp_pool, cmd, cmd->group, dir, NULL)) {
     int xerrno = EACCES;
 
-    pr_log_debug(DEBUG8, "%s command denied by <Limit> config",
+    pr_log_debug(DEBUG8, "%s command denied by <Limit> configuration",
       (char *) cmd->argv[0]);
     pr_response_add_err(R_550, "%s: %s", cmd->arg, strerror(xerrno));
 
@@ -5910,7 +5916,7 @@ MODRET core_mkd(cmd_rec *cmd) {
   if (!dir_check_canon(cmd->tmp_pool, cmd, cmd->group, dir, NULL)) {
     int xerrno = EACCES;
 
-    pr_log_debug(DEBUG8, "%s command denied by <Limit> config",
+    pr_log_debug(DEBUG8, "%s command denied by <Limit> configuration",
       (char *) cmd->argv[0]);
     pr_response_add_err(R_550, "%s: %s", cmd->arg, strerror(xerrno));
 
