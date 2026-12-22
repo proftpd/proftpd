@@ -213,6 +213,7 @@ END_TEST
 START_TEST (dir_best_path_test) {
   char *res;
   const char *path;
+  char buf[PR_TUNABLE_PATH_MAX];
 
   res = dir_best_path(NULL, NULL);
   ck_assert_msg(res == NULL, "Failed to handle null arguments");
@@ -225,17 +226,20 @@ START_TEST (dir_best_path_test) {
     strerror(errno), errno);
 
   mark_point();
+  memset(buf, '\0', sizeof(buf));
   path = "/foo";
+  snprintf(buf, sizeof(buf)-1, "%s%s", pr_fs_getcwd(), path);
   res = dir_best_path(p, path);
   ck_assert_msg(path != NULL, "Failed to get best path for '%s': %s", path,
     strerror(errno));
-  ck_assert_msg(strcmp(res, path) == 0, "Expected '%s', got '%s'", path, res);
+  ck_assert_msg(strcmp(res, buf) == 0, "Expected '%s', got '%s'", buf, res);
 }
 END_TEST
 
 START_TEST (dir_canonical_path_test) {
   char *res;
   const char *path;
+  char buf[PR_TUNABLE_PATH_MAX];
 
   res = dir_canonical_path(NULL, NULL);
   ck_assert_msg(res == NULL, "Failed to handle null arguments");
@@ -248,11 +252,13 @@ START_TEST (dir_canonical_path_test) {
     strerror(errno), errno);
 
   mark_point();
+  memset(buf, '\0', sizeof(buf));
   path = "/foo";
+  snprintf(buf, sizeof(buf)-1, "%s%s", pr_fs_getcwd(), path);
   res = dir_canonical_path(p, path);
   ck_assert_msg(path != NULL, "Failed to get canonical path for '%s': %s", path,
     strerror(errno));
-  ck_assert_msg(strcmp(res, path) == 0, "Expected '%s', got '%s'", path, res);
+  ck_assert_msg(strcmp(res, buf) == 0, "Expected '%s', got '%s'", buf, res);
 }
 END_TEST
 
