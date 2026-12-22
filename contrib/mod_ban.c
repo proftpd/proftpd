@@ -1284,6 +1284,13 @@ static int ban_list_add(pool *p, unsigned int type, unsigned int sid,
 
   old_slot = ban_lists->bans.bl_next_slot;
 
+  /* The next slot may be one past the end of the list; normalize it the
+   * same way the loop below does, so that we stop after one full pass.
+   */
+  if (old_slot >= BAN_LIST_MAXSZ) {
+    old_slot = 0;
+  }
+
   /* Find an open slot in the list for this new entry. */
   while (TRUE) {
     struct ban_entry *be;
@@ -1714,6 +1721,13 @@ static int ban_event_list_add(unsigned int type, unsigned int sid,
   }
 
   old_slot = ban_lists->events.bel_next_slot;
+
+  /* The next slot may be one past the end of the list; normalize it the
+   * same way the loop below does, so that we stop after one full pass.
+   */
+  if (old_slot >= BAN_EVENT_LIST_MAXSZ) {
+    old_slot = 0;
+  }
 
   /* Find an open slot in the list for this new entry. */
   while (TRUE) {
