@@ -75,6 +75,11 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
+  rang_fails_end_overflows_range_len => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
   rang_fails_start_after_end => {
     order => ++$order,
     test_class => [qw(forking)],
@@ -1133,6 +1138,96 @@ sub rang_fails_negative_end_via_overflow_issue2286 {
       $expected = "RANG requires a value greater than or equal to 0";
       $self->assert($expected eq $resp_msg,
         test_msg("Expected response message '$expected', got '$resp_msg'"));
+
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub rang_fails_end_overflows_range_len {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cmds');
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port, 0);
+      $client->login($setup->{user}, $setup->{passwd});
+      $client->type('binary');
+
+      # The end position is inclusive, so the range length is end - start + 1;
+      # for the largest end position, that calculation overflows off_t, and
+      # the resulting negative length hides the range from the
+      # AllowStoreRestart, APPE, HiddenStores and STOU checks.
+      eval { $client->rang(0, '9223372036854775807') };
+      unless ($@) {
+        die("RANG succeeded unexpectedly");
+      }
+
+      my $resp_code = $client->response_code();
+      my $resp_msg = $client->response_msg();
+
+      my $expected = 501;
+      $self->assert($expected == $resp_code,
+        test_msg("Expected response code $expected, got $resp_code"));
+
+      # Where off_t is smaller than 64 bits, the end position itself is out of
+      # range, and is rejected before the range length is calculated.
+      $self->assert($resp_msg =~ /^RANG (end position too large|requires a value greater than or equal to 0)$/,
+        test_msg("Expected RANG rejection message, got '$resp_msg'"));
 
       $client->quit();
     };
