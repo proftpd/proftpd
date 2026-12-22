@@ -43,16 +43,16 @@
 # define PRIO_MAX	20
 #endif
 
-/* Largest value representable in an off_t; used for checking the transfer
- * ranges sent by the client.
+/* Unfortunately, POSIX standards do not include OFF_T_MAX, so we have to
+ * determine what such a value would be ourselves.
  */
 #if SIZEOF_OFF_T == SIZEOF_LONG_LONG
-# define XFER_MAX_OFF_T		LLONG_MAX
+# define XFER_OFF_T_MAX		LLONG_MAX
 #elif SIZEOF_OFF_T == SIZEOF_LONG
-# define XFER_MAX_OFF_T		LONG_MAX
+# define XFER_OFF_T_MAX		LONG_MAX
 #else
-# define XFER_MAX_OFF_T		INT_MAX
-#endif
+# define XFER_OFF_T_MAX		INT_MAX
+#endif /* SIZEOF_OFF_T */
 
 extern module auth_module;
 extern pid_t mpid;
@@ -2729,14 +2729,20 @@ MODRET xfer_rang(cmd_rec *cmd) {
    * the positions themselves fit in an off_t (Issue #2286), so refuse an end
    * position for which that length, and the offsets computed from it, would
    * not.
+   *
+   * Consider, for example:
+   *
+   *  RANG 0 max-off-t-val
    */
-  if (range_end > (XFER_MAX_OFF_T - 1)) {
+  if (range_end > (XFER_OFF_T_MAX - 1)) {
+    int xerrno = ERANGE;
+
     pr_log_debug(DEBUG9, "rejecting RANG: end %" PR_LU " too large",
       (pr_off_t) range_end);
     pr_response_add_err(R_501, _("RANG end position too large"));
 
-    pr_cmd_set_errno(cmd, EINVAL);
-    errno = EINVAL;
+    pr_cmd_set_errno(cmd, xerrno);
+    errno = xerrno;
     return PR_ERROR(cmd);
   }
 
