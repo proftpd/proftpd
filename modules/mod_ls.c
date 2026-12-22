@@ -95,6 +95,17 @@ static struct list_limit_rec list_ndepth;
 static struct list_limit_rec list_ndirs;
 static struct list_limit_rec list_nfiles;
 
+/* Directories currently being listed by a recursive (-R) listing, used for
+ * detecting symlink cycles.
+ */
+struct listed_dir_rec {
+  dev_t dev;
+  ino_t ino;
+  struct listed_dir_rec *parent;
+};
+
+static struct listed_dir_rec *listed_dirs = NULL;
+
 /* ls options */
 static int
     opt_1 = 0,
@@ -1481,6 +1492,7 @@ static int listdir(cmd_rec *cmd, pool *workp, const char *resp_code,
   char **dir;
   int dest_workp = 0;
   register unsigned int i = 0;
+  struct listed_dir_rec *listed_dir = NULL;
 
   if (list_ndepth.curr && list_ndepth.max &&
       list_ndepth.curr >= list_ndepth.max) {
@@ -1505,6 +1517,34 @@ static int listdir(cmd_rec *cmd, pool *workp, const char *resp_code,
 
     return 1;
   }
+
+  if (opt_R) {
+    struct stat st;
+
+    /* Do not list a directory which we are already listing, e.g. because of
+     * a symlink pointing to one of its parent directories; that would recurse
+     * forever.
+     */
+    if (pr_fsio_stat(".", &st) == 0) {
+      struct listed_dir_rec *ancestor;
+
+      for (ancestor = listed_dirs;
+           ancestor != NULL;
+           ancestor = ancestor->parent) {
+        if (ancestor->dev == st.st_dev &&
+            ancestor->ino == st.st_ino) {
+          pr_log_debug(DEBUG8, "skipping already-listed directory '%s'",
+            name);
+          return 0;
+        }
+      }
+
+      listed_dir = pcalloc(cmd->tmp_pool, sizeof(struct listed_dir_rec));
+      listed_dir->dev = st.st_dev;
+      listed_dir->ino = st.st_ino;
+    }
+  }
+
   list_ndirs.curr++;
 
   if (XFER_ABORTED) {
@@ -1664,9 +1704,16 @@ static int listdir(cmd_rec *cmd, pool *workp, const char *resp_code,
           return -1;
         }
 
+        if (listed_dir != NULL) {
+          listed_dir->parent = listed_dirs;
+        }
+        listed_dirs = listed_dir;
         list_ndepth.curr++;
         res = listdir(cmd, workp, resp_code, subdir);
         list_ndepth.curr--;
+        if (listed_dir != NULL) {
+          listed_dirs = listed_dir->parent;
+        }
         pop_cwd(cwd_buf, &symhold);
 
         if (res > 0) {
@@ -2058,6 +2105,7 @@ static int dolist(cmd_rec *cmd, const char *opt, const char *resp_code,
 
   char *arg = (char*) opt;
 
+  listed_dirs = NULL;
   ls_curtime = time(NULL);
 
   if (clear_flags) {
@@ -2892,11 +2940,15 @@ MODRET genericlist(cmd_rec *cmd) {
 
 MODRET ls_log_nlst(cmd_rec *cmd) {
   pr_data_cleanup();
+  listed_dirs = NULL;
+
   return PR_DECLINED(cmd);
 }
 
 MODRET ls_err_nlst(cmd_rec *cmd) {
   pr_data_cleanup();
+  listed_dirs = NULL;
+
   return PR_DECLINED(cmd);
 }
 
