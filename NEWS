@@ -21,6 +21,7 @@
   existing file when AllowOverwrite is on.
 - Issue 2610 - TLSRenegotiate timeouts not applied to control limits, or
   enforced, as expected.
+- Issue 2621 - Restore long (-l) directory listing format provided by FTP LIST.
 
 1.3.10rc7 - Released 16-Dec-2026
 --------------------------------

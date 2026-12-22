@@ -138,8 +138,11 @@ static int ls_sort_by = 0;
 static char cwd[PR_TUNABLE_PATH_MAX+1] = "";
 
 static void clear_list_opts(void) {
+  /* Note: opt_l is deliberately omitted from this list, so that it is
+   * enabled/used by default for LIST commands; see Issue #2621.
+   */
   opt_1 = opt_A = opt_a = opt_B = opt_C = opt_c = opt_d = opt_F = opt_h =
-    opt_L = opt_l = opt_n = opt_R = opt_r = opt_S = opt_t = opt_U = opt_u = 0;
+    opt_L = opt_n = opt_R = opt_r = opt_S = opt_t = opt_U = opt_u = 0;
   ls_sort_by = 0;
 }
 
@@ -2933,6 +2936,10 @@ MODRET genericlist(cmd_rec *cmd) {
     ls_done(cmd);
   }
 
+  /* Note: opt_l is deliberately cleared here, as this helper is used for
+   * both LIST and NLST commands, and for LIST that operation is deliberately
+   * enabled; see Issue #2621.
+   */
   opt_l = 0;
 
   return (res == -1 ? PR_ERROR(cmd) : PR_HANDLED(cmd));
@@ -3173,6 +3180,9 @@ MODRET ls_list(cmd_rec *cmd) {
   list_nfiles.curr = list_ndirs.curr = list_ndepth.curr = 0;
   list_nfiles.logged = list_ndirs.logged = list_ndepth.logged = FALSE;
 
+  /* Note: opt_l is deliberately enabled here, so that the default LIST
+   * format uses the "long" listing; see Issue #2621.
+   */
   opt_l = 1;
 
   return genericlist(cmd);
