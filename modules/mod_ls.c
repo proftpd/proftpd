@@ -1545,7 +1545,8 @@ static int listdir(cmd_rec *cmd, pool *workp, const char *resp_code,
         d = listfile(cmd, workp, resp_code, *s);
       }
 
-      if (opt_R && d == 0) {
+      if (opt_R &&
+          d == 0) {
 
         /* This is a nasty hack.  If listfile() returns a zero, and we
          * will be recursing (-R option), make sure we don't try to list
@@ -1585,7 +1586,9 @@ static int listdir(cmd_rec *cmd, pool *workp, const char *resp_code,
       char cwd_buf[PR_TUNABLE_PATH_MAX + 1] = {'\0'};
       unsigned char symhold;
 
-      if (*r && (strcmp(*r, ".") == 0 || strcmp(*r, "..") == 0)) {
+      if (*r &&
+          (strcmp(*r, ".") == 0 ||
+           strcmp(*r, "..") == 0)) {
         r++;
         continue;
       }
@@ -1621,7 +1624,8 @@ static int listdir(cmd_rec *cmd, pool *workp, const char *resp_code,
 
       push_cwd(cwd_buf, &symhold);
 
-      if (*r && ls_perms_full(workp, cmd, (char *) *r, NULL) &&
+      if (*r &&
+          ls_perms_full(workp, cmd, (char *) *r, NULL) &&
           !pr_fsio_chdir_canon(*r, !opt_L && list_show_symlinks)) {
         char *subdir;
         int res = 0;
