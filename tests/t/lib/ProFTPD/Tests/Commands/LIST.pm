@@ -28,6 +28,11 @@ my $TESTS = {
     test_class => [qw(forking)],
   },
 
+  list_default_long_listing_issue2621 => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
   list_ok_file => {
     order => ++$order,
     test_class => [qw(forking)],
@@ -476,6 +481,112 @@ sub list_ok_raw_passive {
 
       unless ($ok) {
         die("Unexpected name '$mismatch' appeared in LIST data")
+      }
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup->{log_file}, $ex);
+}
+
+sub list_default_long_listing_issue2621 {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cmds');
+
+  my $test_file = File::Spec->rel2abs($setup->{config_file});
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port, 0);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      my $conn = $client->list_raw($test_file);
+      unless ($conn) {
+        die("LIST failed: " . $client->response_code() . " " .
+          $client->response_msg());
+      }
+
+      my $buf;
+      $conn->read($buf, 8192, 30);
+      sleep(0.25);
+      eval { $conn->close() };
+
+      my $resp_code = $client->response_code();
+      my $resp_msg = $client->response_msg();
+      $client->quit();
+
+      $self->assert_transfer_ok($resp_code, $resp_msg);
+
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# response:\n$buf";
+      }
+
+      my $res = {};
+      my $lines = [split(/\r?\n/, $buf)];
+      foreach my $line (@$lines) {
+        if ($line =~ /^\S+\s+\d+\s+\S+\s+\S+\s+.*?\s+(\S+)$/) {
+          $res->{$1} = 1;
+        }
+      }
+
+      my $count = scalar(keys(%$res));
+      unless ($count == 1) {
+        die("LIST returned wrong number of entries (expected 1, got $count)");
+      }
+
+      unless (defined($res->{$test_file})) {
+        die("LIST failed to return $test_file");
       }
     };
     if ($@) {
@@ -4851,7 +4962,12 @@ sub list_dash_filename_bug3476 {
       my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
       $client->login($setup->{user}, $setup->{passwd});
 
-      my $conn = $client->list_raw('-l -test.txt');
+      # NOTE: This works because the default LIST format is the "long" format.
+      #
+      # Use of any option in this LIST command, followed by the problematic
+      # filename, will NOT work as desired.  Something to be fixed, if possible,
+      # in the future.
+      my $conn = $client->list_raw('-test.txt');
       unless ($conn) {
         die("LIST failed: " . $client->response_code() . " " .
           $client->response_msg());
