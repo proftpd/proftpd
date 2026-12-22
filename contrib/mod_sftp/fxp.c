@@ -11023,7 +11023,7 @@ static int fxp_handle_open(struct fxp_packet *fxp) {
       /* One of the PRE_CMD phase handlers rejected the command. */
 
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-        "OPEN command for '%s' blocked by '%s' handler: %s", path,
+        "OPEN request for '%s' blocked by '%s' handler: %s", path,
         (char *) cmd2->argv[0], strerror(xerrno));
 
       /* Hopefully the command handlers set an appropriate errno value.  If
@@ -11047,7 +11047,7 @@ static int fxp_handle_open(struct fxp_packet *fxp) {
       status_code = fxp_errno2status(xerrno, &reason);
 
       pr_trace_msg(trace_channel, 8, "sending response: STATUS %lu '%s' "
-        "('%s' [%d])", (unsigned long) status_code, reason, strerror(errno),
+        "('%s' [%d])", (unsigned long) status_code, reason, strerror(xerrno),
         xerrno);
 
       pr_response_add_err(R_451, "%s: %s", cmd2->arg, strerror(xerrno));
