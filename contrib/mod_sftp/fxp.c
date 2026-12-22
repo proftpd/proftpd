@@ -7835,16 +7835,19 @@ static int fxp_handle_ext_user_group_names(struct fxp_packet *fxp) {
       name = pstrdup(fxp->pool, "");
 
     } else {
-      pr_trace_msg(trace_channel, 19,
-        "resolved client-requested UID %lu to user '%s'", (unsigned long) uid,
-        name);
+      if (uid_resolved <= FXP_MAX_EXT_ID_COUNT) {
+        pr_trace_msg(trace_channel, 19,
+          "resolved client-requested UID %lu to user '%s'", (unsigned long) uid,
+          name);
+
+      } else {
+        /* Once we've exceeded the max ID count, return empty strings. */
+        name = pstrdup(fxp->pool, "");
+      }
     }
 
-    if (uid_resolved <= FXP_MAX_EXT_ID_COUNT) {
-      sftp_msg_write_data(&user_names, &user_nameslen,
-        (const unsigned char *) name, strlen(name), TRUE);
-    }
-
+    sftp_msg_write_data(&user_names, &user_nameslen,
+      (const unsigned char *) name, strlen(name), TRUE);
     uid_resolved++;
   }
 
@@ -7872,16 +7875,19 @@ static int fxp_handle_ext_user_group_names(struct fxp_packet *fxp) {
       name = pstrdup(fxp->pool, "");
 
     } else {
-      pr_trace_msg(trace_channel, 19,
-        "resolved client-requested GID %lu to group '%s'", (unsigned long) gid,
-        name);
+      if (gid_resolved <= FXP_MAX_EXT_ID_COUNT) {
+        pr_trace_msg(trace_channel, 19,
+          "resolved client-requested GID %lu to group '%s'",
+          (unsigned long) gid, name);
+
+      } else {
+        /* Once we've exceeded the max ID count, return empty strings. */
+        name = pstrdup(fxp->pool, "");
+      }
     }
 
-    if (gid_resolved <= FXP_MAX_EXT_ID_COUNT) {
-      sftp_msg_write_data(&group_names, &group_nameslen,
-        (const unsigned char *) name, strlen(name), TRUE);
-    }
-
+    sftp_msg_write_data(&group_names, &group_nameslen,
+      (const unsigned char *) name, strlen(name), TRUE);
     gid_resolved++;
   }
 
