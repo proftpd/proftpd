@@ -442,6 +442,14 @@ static void login_failed(pool *p, const char *user) {
 MODRET auth_err_pass(cmd_rec *cmd) {
   const char *user;
 
+  /* If the client has already authenticated, then this PASS command was
+   * rejected without being checked.  It is not a failed login, and the stashed
+   * original USER name is still needed (Issue #2625).
+   */
+  if (logged_in) {
+    return PR_DECLINED(cmd);
+  }
+
   user = pr_table_get(session.notes, "mod_auth.orig-user", NULL);
   if (user != NULL) {
     const void *hint;
