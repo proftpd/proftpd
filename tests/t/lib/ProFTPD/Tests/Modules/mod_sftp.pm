@@ -147,6 +147,11 @@ my $TESTS = {
     test_class => [qw(forking ssh2)],
   },
 
+  ssh2_hostkey_agent_openssh_mldsa44_ed25519_key_name => {
+    order => ++$order,
+    test_class => [qw(bug forking ssh2)],
+  },
+
   ssh2_ext_hostkey_ecdsa256 => {
     order => ++$order,
     test_class => [qw(forking ssh2)],
@@ -5943,6 +5948,207 @@ sub ssh2_hostkey_agent_truncated_response {
       }
 
       $client->close();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh, 30) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub ssh2_hostkey_agent_openssh_mldsa44_ed25519_key_name {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my ($openssh_major, $openssh_minor, $openssh_rev) = get_openssh_version();
+  if ($openssh_major) {
+    if ($openssh_major < 10) {
+      print STDERR "# OpenSSH $openssh_major.x too old, skipping this test\n";
+      return;
+    }
+
+    if ($openssh_major == 10) {
+      if ($openssh_minor < 6) {
+        print STDERR "# OpenSSH $openssh_major.$openssh_minor too old, skipping this test\n";
+        return;
+      }
+    }
+  }
+
+  my $setup = test_setup($tmpdir, 'sftp');
+
+  require IO::Select;
+  require IO::Socket::UNIX;
+  require MIME::Base64;
+
+  # Construct the key blob that an OpenSSH 10.4/10.5 agent would list, by
+  # changing the name in the blob of an existing public key.
+  my $mldsa44_ed25519_pub_key = File::Spec->rel2abs('t/etc/modules/mod_sftp/test_openssh_mldsa44_ed25519_key.pub');
+  my $agent_key;
+  if (open(my $fh, "< $mldsa44_ed25519_pub_key")) {
+    my (undef, $key_data) = split(/\s+/, <$fh>);
+    close($fh);
+
+    my (undef, $raw_key) = unpack('N/a* N/a*', MIME::Base64::decode_base64($key_data));
+    $agent_key = pack('N/a* N/a*', 'ssh-mldsa44-ed25519@openssh.com', $raw_key);
+
+  } else {
+    die("Can't read $mldsa44_ed25519_pub_key: $!");
+  }
+
+  # Our own stub SSH agent, which lists the above key, and records the key
+  # that it is asked to use for signing.
+  my $agent_path = File::Spec->rel2abs("$tmpdir/agent.sock");
+  my $agent = IO::Socket::UNIX->new(
+    Local => $agent_path,
+    Listen => 5,
+  );
+  unless ($agent) {
+    die("Can't listen on $agent_path: $!");
+  }
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'ssh2:20 sftp:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_sftp.c' => [
+        "SFTPEngine on",
+        "SFTPLog $setup->{log_file}",
+        "SFTPHostKey agent:$agent_path",
+      ],
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my @cmd = (
+        'ssh',
+        '-F',
+        '/dev/null',
+        '-oBatchMode=yes',
+        '-oHostKeyAlgorithms=ssh-mldsa44-ed25519',
+        "-oPort=$port",
+        '-oStrictHostKeyChecking=no',
+        '-oUserKnownHostsFile=/dev/null',
+        "$setup->{user}\@127.0.0.1",
+      );
+
+      my $ssh_rh = IO::Handle->new();
+      my $ssh_wh = IO::Handle->new();
+      my $ssh_eh = IO::Handle->new();
+
+      local $SIG{CHLD} = 'DEFAULT';
+
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "Executing: ", join(' ', @cmd), "\n";
+      }
+
+      my $ssh_pid = open3($ssh_wh, $ssh_rh, $ssh_eh, @cmd);
+
+      # Handle requests to our agent until we see the signing request.  The
+      # session may use a new connection for each request.
+      my $sign_key;
+      my $sel = IO::Select->new($agent);
+
+      while (!defined($sign_key) &&
+             (my @ready = $sel->can_read(10))) {
+        foreach my $fh (@ready) {
+          if ($fh == $agent) {
+            $sel->add($agent->accept());
+            next;
+          }
+
+          my ($len, $req) = ('', '');
+          unless (($fh->read($len, 4) || 0) == 4 &&
+                  ($fh->read($req, unpack('N', $len)) || 0) == unpack('N', $len)) {
+            $sel->remove($fh);
+            $fh->close();
+            next;
+          }
+
+          my $resp;
+          my $req_type = unpack('C', $req);
+
+          if ($req_type == 11) {
+            # SSH_AGENTC_REQUEST_IDENTITIES, SSH_AGENT_IDENTITIES_ANSWER
+            $resp = pack('C N N/a* N/a*', 12, 1, $agent_key, 'test');
+
+          } else {
+            if ($req_type == 13) {
+              # SSH_AGENTC_SIGN_REQUEST
+              $sign_key = unpack('x N/a*', $req);
+            }
+
+            # SSH_AGENT_FAILURE
+            $resp = pack('C', 5);
+          }
+
+          $fh->syswrite(pack('N/a*', $resp));
+        }
+      }
+
+      # Our agent does not sign anything, so the client is expected to fail.
+      waitpid($ssh_pid, 0);
+
+      unless (defined($sign_key)) {
+        die("SSH agent did not receive a signing request");
+      }
+
+      my $expected = 'ssh-mldsa44-ed25519@openssh.com';
+      my $sign_key_name = unpack('N/a*', $sign_key);
+      $self->assert($expected eq $sign_key_name,
+        test_msg("Expected key name '$expected', got '$sign_key_name'"));
+
+      $self->assert($agent_key eq $sign_key,
+        test_msg("Signing request key does not match key listed by SSH agent"));
     };
     if ($@) {
       $ex = $@;
