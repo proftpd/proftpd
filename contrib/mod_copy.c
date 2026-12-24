@@ -1023,7 +1023,10 @@ MODRET copy_log_site(cmd_rec *cmd) {
     return PR_DECLINED(cmd);
   }
 
-  /* Delete the stashed CPFR path from the session.notes table. */
+  /* Delete the stashed CPFR path from the session.notes table.  Note that this
+   * only happens for successful CPTO commands; if CPTO fails, the client can
+   * try again, using a different destination (Issue #2626).
+   */
   (void) pr_table_remove(session.notes, "mod_copy.cpfr-path", NULL);
 
   return PR_DECLINED(cmd);
@@ -1099,7 +1102,6 @@ static cmdtable copy_cmdtab[] = {
   { CMD, 	C_SITE, G_WRITE,	copy_cpto,	FALSE,	FALSE, CL_MISC },
   { POST_CMD,	C_PASS,	G_NONE,		copy_post_pass, FALSE,	FALSE },
   { LOG_CMD, 	C_SITE, G_NONE,		copy_log_site,	FALSE,	FALSE },
-  { LOG_CMD_ERR, C_SITE, G_NONE,	copy_log_site,	FALSE,	FALSE },
 
   { 0, NULL }
 };
