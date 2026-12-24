@@ -1976,8 +1976,18 @@ MODRET xfer_stor(cmd_rec *cmd) {
     }
 
   } else if (session.xfer.xfer_type == STOR_APPEND) {
+    int open_flags = O_WRONLY;
+
+    /* A non-zero offset is only valid for an existing file; do not create an
+     * empty file, just to reject the offset later (Issue #2623).
+     */
+    if (session.restart_pos == 0 &&
+        session.range_start == 0) {
+      open_flags |= O_CREAT;
+    }
+
     stor_fh = pr_fsio_open_with_error(cmd->pool, session.xfer.path,
-      O_CREAT|O_WRONLY, &err);
+      open_flags, &err);
     xerrno = errno;
 
     if (stor_fh != NULL) {
@@ -2003,7 +2013,13 @@ MODRET xfer_stor(cmd_rec *cmd) {
     }
 
   } else {
-    int open_flags = O_WRONLY|O_CREAT;
+    int open_flags = O_WRONLY;
+
+    /* As for APPE, only create the file if there is no offset. */
+    if (session.restart_pos == 0 &&
+        session.range_start == 0) {
+      open_flags |= O_CREAT;
+    }
 
     if (session.range_len == 0 &&
         session.restart_pos == 0) {
@@ -2086,6 +2102,20 @@ MODRET xfer_stor(cmd_rec *cmd) {
 
   } else if (session.range_start > 0) {
     start_offset = session.range_start;
+  }
+
+  /* An offset into a file which does not exist is invalid as well. */
+  if (stor_fh == NULL &&
+      start_offset > 0 &&
+      xerrno == ENOENT &&
+      session.xfer.xfer_type != STOR_HIDDEN) {
+    pr_response_add_err(R_554, _("%s: invalid %s argument"),
+      session.range_start > 0 ? C_RANG : C_REST, cmd->arg);
+    pr_error_destroy(err);
+
+    pr_cmd_set_errno(cmd, EINVAL);
+    errno = EINVAL;
+    return PR_ERROR(cmd);
   }
 
   if (stor_fh != NULL &&
