@@ -1391,9 +1391,11 @@ static int write_packet_padding(struct ssh2_packet *pkt) {
     pkt->padding_len);
   pkt->padding = palloc(pkt->pool, pkt->padding_len);
 
-  /* Fill the padding with pseudo-random data. */
-  for (i = 0; i < pkt->padding_len; i++) {
-    pkt->padding[i] = (unsigned char) pr_random_next(0, UCHAR_MAX);
+  /* Fill the padding with random data, falling back to pseudo-random data. */
+  if (pr_random_bytes(pkt->padding, pkt->padding_len) < 0) {
+    for (i = 0; i < pkt->padding_len; i++) {
+      pkt->padding[i] = (unsigned char) pr_random_next(0, UCHAR_MAX);
+    }
   }
 
   return 0;

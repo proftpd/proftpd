@@ -46,6 +46,67 @@ static void tear_down(void) {
   }
 }
 
+START_TEST (random_bytes_test) {
+  int res;
+  unsigned char buf1[32], buf2[32];
+
+  mark_point();
+  res = pr_random_bytes(NULL, sizeof(buf1));
+  ck_assert_msg(res < 0, "Failed to handle null buffer");
+  ck_assert_msg(errno == EINVAL, "Expected EINVAL (%d), got %s (%d)", EINVAL,
+    strerror(errno), errno);
+
+  mark_point();
+  res = pr_random_bytes(buf1, 0);
+  ck_assert_msg(res < 0, "Failed to handle zero length");
+  ck_assert_msg(errno == EINVAL, "Expected EINVAL (%d), got %s (%d)", EINVAL,
+    strerror(errno), errno);
+
+  memset(buf1, 0, sizeof(buf1));
+  memset(buf2, 0, sizeof(buf2));
+
+  mark_point();
+  res = pr_random_bytes(buf1, sizeof(buf1));
+  ck_assert_msg(res == 0, "Failed to get random bytes: %s", strerror(errno));
+
+  mark_point();
+  res = pr_random_bytes(buf2, sizeof(buf2));
+  ck_assert_msg(res == 0, "Failed to get random bytes: %s", strerror(errno));
+
+  /* Compare the halves separately, to check that the entire buffer is used. */
+  ck_assert_msg(memcmp(buf1, buf2, 16) != 0,
+    "Expected different leading random bytes");
+  ck_assert_msg(memcmp(buf1 + 16, buf2 + 16, 16) != 0,
+    "Expected different trailing random bytes");
+}
+END_TEST
+
+static void seed_random(void) {
+#if defined(HAVE_RANDOM)
+  srandom(1);
+#endif /* HAVE_RANDOM */
+  srand(1);
+}
+
+START_TEST (random_next_same_seed_test) {
+  register unsigned int i;
+  long nums1[16], nums2[16];
+
+  seed_random();
+  for (i = 0; i < 16; i++) {
+    nums1[i] = pr_random_next(0, 1000000);
+  }
+
+  seed_random();
+  for (i = 0; i < 16; i++) {
+    nums2[i] = pr_random_next(0, 1000000);
+  }
+
+  ck_assert_msg(memcmp(nums1, nums2, sizeof(nums1)) != 0,
+    "Expected different random numbers for the same random(3)/rand(3) seed");
+}
+END_TEST
+
 START_TEST (random_next_range_10_test) {
   register unsigned int i;
   long min, max;
@@ -102,6 +163,8 @@ Suite *tests_get_random_suite(void) {
 
   tcase_add_checked_fixture(testcase, set_up, tear_down);
 
+  tcase_add_test(testcase, random_bytes_test);
+  tcase_add_test(testcase, random_next_same_seed_test);
   tcase_add_test(testcase, random_next_range_10_test);
   tcase_add_test(testcase, random_next_range_1000_test);
 

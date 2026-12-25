@@ -202,6 +202,35 @@ START_TEST (inet_create_conn_portrange_test) {
 }
 END_TEST
 
+START_TEST (inet_create_conn_portrange_random_test) {
+  register unsigned int i;
+  int first_port = 0, seen_other = FALSE;
+
+  /* The chosen port must not depend on the rand(3) seed. */
+  for (i = 0; i < 10; i++) {
+    conn_t *conn;
+
+    srand(1);
+    conn = pr_inet_create_conn_portrange(p, NULL, 49152, 65534);
+    ck_assert_msg(conn != NULL, "Failed to create conn in portrange: %s",
+      strerror(errno));
+
+    if (i == 0) {
+      first_port = conn->local_port;
+
+    } else if (conn->local_port != first_port) {
+      seen_other = TRUE;
+    }
+
+    pr_inet_close(p, conn);
+  }
+
+  ck_assert_msg(seen_other == TRUE,
+    "Expected different ports for the same rand(3) seed, got only port %d",
+    first_port);
+}
+END_TEST
+
 START_TEST (inet_copy_conn_test) {
   int fd = -1, sockfd = -1, port = INPORT_ANY;
   conn_t *conn, *conn2;
@@ -1413,6 +1442,7 @@ Suite *tests_get_inet_suite(void) {
   tcase_add_test(testcase, inet_close_test);
   tcase_add_test(testcase, inet_create_conn_test);
   tcase_add_test(testcase, inet_create_conn_portrange_test);
+  tcase_add_test(testcase, inet_create_conn_portrange_random_test);
   tcase_add_test(testcase, inet_copy_conn_test);
   tcase_add_test(testcase, inet_set_async_test);
   tcase_add_test(testcase, inet_set_block_test);
