@@ -7563,18 +7563,28 @@ static const unsigned char *mldsa44_ed25519_sign_data(pool *p,
   size_t mldsa_sigbuflen, mldsa_sigbufsz, ed25519_sigbuflen, ed25519_sigbufsz;
 
   if (sftp_mldsa44_ed25519_hostkey->agent_path != NULL) {
-    unsigned char *key;
+    unsigned char *agent_sig, *key, *sig_data = NULL;
+    uint32_t agent_siglen, sig_datalen = 0;
     size_t keylen;
+    char *sig_name = NULL;
 
     /* The SSH agent expects an SSH encoded MLDSA44-ED25519 public key,
-     * not just the raw public key bytes.
+     * not just the raw public key bytes.  The key name must be the one that
+     * the agent listed, regardless of the name negotiated with the client.
      *
-     * string "ssh-mldsa44-ed25519" (19 bytes text + 4 length prefix) + 1344
+     * string "ssh-mldsa44-ed25519@openssh.com" (31 bytes text + 4 length
+     * prefix) + 4 length prefix + 1344
      */
     buflen = bufsz = 1536;
     ptr = buf = palloc(p, bufsz);
 
-    sftp_msg_write_string(&buf, &buflen, "ssh-mldsa44-ed25519");
+    if (sftp_mldsa44_ed25519_hostkey->key_type == SFTP_KEY_MLDSA44_ED25519_OPENSSH_COM) {
+      sftp_msg_write_string(&buf, &buflen, "ssh-mldsa44-ed25519@openssh.com");
+
+    } else {
+      sftp_msg_write_string(&buf, &buflen, "ssh-mldsa44-ed25519");
+    }
+
     sftp_msg_write_int(&buf, &buflen, 1344);
 
     keylen = MLDSA44_PUBLIC_KEY_SIZE;
@@ -7592,8 +7602,42 @@ static const unsigned char *mldsa44_ed25519_sign_data(pool *p,
       sftp_mldsa44_ed25519_hostkey->ed25519_public_key,
       sftp_mldsa44_ed25519_hostkey->ed25519_public_keylen, FALSE);
 
-    return agent_sign_data(p, sftp_mldsa44_ed25519_hostkey->agent_path, ptr,
-      (bufsz - buflen), data, datalen, siglen, 0);
+    agent_sig = (unsigned char *) agent_sign_data(p,
+      sftp_mldsa44_ed25519_hostkey->agent_path, ptr, (bufsz - buflen), data,
+      datalen, siglen, 0);
+    if (agent_sig == NULL) {
+      return NULL;
+    }
+
+    /* The agent names its signature after its key, but the client expects the
+     * negotiated name.
+     */
+    agent_siglen = *siglen;
+    if (sftp_msg_read_string2(p, &agent_sig, &agent_siglen, &sig_name) == 0 ||
+        sftp_msg_read_int2(p, &agent_sig, &agent_siglen, &sig_datalen) == 0 ||
+        sftp_msg_read_data2(p, &agent_sig, &agent_siglen, sig_datalen,
+          &sig_data) == 0) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "error reading MLDSA44-ED25519 signature from SSH agent at '%s'",
+        sftp_mldsa44_ed25519_hostkey->agent_path);
+      errno = EINVAL;
+      return NULL;
+    }
+
+    buflen = bufsz = sig_datalen + 64;
+    ptr = buf = palloc(p, bufsz);
+
+    if (use_openssh_com == TRUE) {
+      sftp_msg_write_string(&buf, &buflen, "ssh-mldsa44-ed25519@openssh.com");
+
+    } else {
+      sftp_msg_write_string(&buf, &buflen, "ssh-mldsa44-ed25519");
+    }
+
+    sftp_msg_write_data(&buf, &buflen, sig_data, sig_datalen, TRUE);
+
+    *siglen = (bufsz - buflen);
+    return ptr;
   }
 
   /* First we have to compute the SHA512 digest of the original data. */
