@@ -654,7 +654,7 @@ conn_t *pr_inet_create_conn_portrange(pool *p, const pr_netaddr_t *bind_addr,
        */
       if (attempt == 3) {
 	/* Obtain a random index into the port array range. */
-	random_index = (int) ((1.0 * i * rand()) / (RAND_MAX+1.0));
+	random_index = (int) pr_random_next(0, i);
 
 	/* Copy the port at that index into the array from which port
 	 * numbers will be selected when calling init_conn().

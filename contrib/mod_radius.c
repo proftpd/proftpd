@@ -301,7 +301,6 @@ static unsigned char radius_have_var(char *);
 static radius_attrib_t *radius_get_attrib(radius_packet_t *, unsigned char);
 static radius_attrib_t *radius_get_next_attrib(radius_packet_t *,
   unsigned char, unsigned int *, radius_attrib_t *);
-static void radius_get_rnd_digest(radius_packet_t *);
 static radius_attrib_t *radius_get_vendor_attrib(radius_packet_t *,
   unsigned char);
 static void radius_set_acct_digest(radius_packet_t *, const unsigned char *,
@@ -2475,31 +2474,6 @@ static void radius_set_acct_digest(radius_packet_t *packet,
   MD5_Final(packet->digest, &ctx);
 }
 
-/* Obtain a random digest. */
-static void radius_get_rnd_digest(radius_packet_t *packet) {
-  MD5_CTX ctx;
-  struct timeval tv;
-  struct timezone tz;
-
-  /* Use the time of day with the best resolution the system can give us,
-   * often close to microsecond accuracy.
-   */
-  gettimeofday(&tv, &tz);
-
-  /* Add in some (possibly) hard to guess information. */
-  tv.tv_sec ^= (long) (getpid() * getppid());
-
-  /* Use MD5 to obtain (hopefully) cryptographically strong pseudo-random
-   * numbers
-   */
-  MD5_Init(&ctx);
-  MD5_Update(&ctx, (unsigned char *) &tv, sizeof(tv));
-  MD5_Update(&ctx, (unsigned char *) &tz, sizeof(tz));
-
-  /* Set the calculated digest in the space provided. */
-  MD5_Final(packet->digest, &ctx);
-}
-
 /* RADIUS packet manipulation functions.
  */
 
@@ -2647,11 +2621,24 @@ static int radius_build_packet(radius_packet_t *packet,
   /* Set the packet length. */
   packet->length = htons(RADIUS_HEADER_LEN);
 
-  /* Obtain a random digest. */
-  radius_get_rnd_digest(packet);
-
   /* Set the ID for the packet. */
-  packet->id = packet->digest[0];
+  packet->id = (unsigned char) pr_random_next(0, UCHAR_MAX);
+
+  /* The Request Authenticator of an Access-Request SHOULD be unpredictable; see
+   * RFC 2865, Section 3.  For accounting packets, it is calculated later, by
+   * radius_set_acct_digest().
+   */
+  if (packet->code != RADIUS_ACCT_REQUEST &&
+      pr_random_bytes(packet->digest, RADIUS_VECTOR_LEN) < 0) {
+    int xerrno = errno;
+
+    (void) pr_log_writefile(radius_logfd, MOD_RADIUS_VERSION,
+      "unable to generate random Request Authenticator: %s",
+      strerror(xerrno));
+
+    errno = xerrno;
+    return -1;
+  }
 
   /* Add the user attribute. */
   userlen = strlen((const char *) user);
@@ -3714,6 +3701,7 @@ MODRET radius_pre_pass(cmd_rec *cmd) {
     if (res < 0) {
       int xerrno = errno;
 
+      (void) close(sockfd);
       pr_response_add_err(R_501, _("Login incorrect."));
       pr_cmd_set_errno(cmd, xerrno);
       return PR_ERROR(cmd);
