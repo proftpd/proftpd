@@ -546,8 +546,10 @@ modret_t *site_dispatch(cmd_rec *cmd) {
     if (strcmp(cmd->argv[0], site_commands[i].command) == 0) {
       if (site_commands[i].requires_auth && cmd_auth_chk &&
           !cmd_auth_chk(cmd)) {
-        pr_response_send(R_530, _("Please login with USER and PASS"));
-
+        /* Note that the cmd_auth_chk() callback (from mod_auth) has already
+         * added the 530 error response for this command; sending another one
+         * here would desynchronize the client (see Issue #2633).
+         */
         pr_cmd_set_errno(cmd, EPERM);
         errno = EPERM;
         return PR_ERROR(cmd);
