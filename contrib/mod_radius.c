@@ -1846,6 +1846,7 @@ static unsigned char *radius_xor(unsigned char *p, unsigned char *q,
 # include <openssl/err.h>
 # include <openssl/md5.h>
 # include <openssl/hmac.h>
+# include <openssl/rand.h>
 
 #else
 /* Built-in MD5 */
@@ -2480,6 +2481,16 @@ static void radius_get_rnd_digest(radius_packet_t *packet) {
   MD5_CTX ctx;
   struct timeval tv;
   struct timezone tz;
+
+#if defined(PR_USE_OPENSSL)
+  /* RFC 2865, Section 3: this value SHOULD be unpredictable. */
+  if (RAND_bytes(packet->digest, sizeof(packet->digest)) == 1) {
+    return;
+  }
+
+  pr_trace_msg(trace_channel, 3, "error generating random bytes: %s",
+    ERR_error_string(ERR_get_error(), NULL));
+#endif /* PR_USE_OPENSSL */
 
   /* Use the time of day with the best resolution the system can give us,
    * often close to microsecond accuracy.
