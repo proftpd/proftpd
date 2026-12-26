@@ -70,6 +70,8 @@ sub new {
 }
 
 sub list_tests {
+  my @tests = testsuite_get_runnable_tests($TESTS);
+
   my $skipped_tests = {};
 
   # Many of the existing test cases require an external RADIUS server such
