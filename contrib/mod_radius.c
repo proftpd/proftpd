@@ -2484,12 +2484,15 @@ static void radius_get_rnd_digest(radius_packet_t *packet) {
 
 #if defined(PR_USE_OPENSSL)
   /* RFC 2865, Section 3: this value SHOULD be unpredictable. */
-  if (RAND_bytes(packet->digest, sizeof(packet->digest)) == 1) {
+  if (RAND_bytes(packet->digest, sizeof(packet->digest)) != 1) {
+    pr_trace_msg(trace_channel, 3, "error generating %lu random bytes: %s",
+      (unsigned long) sizeof(packet->digest),
+      ERR_error_string(ERR_get_error(), NULL));
+
+  } else {
+    /* Got what we needed. */
     return;
   }
-
-  pr_trace_msg(trace_channel, 3, "error generating random bytes: %s",
-    ERR_error_string(ERR_get_error(), NULL));
 #endif /* PR_USE_OPENSSL */
 
   /* Use the time of day with the best resolution the system can give us,
