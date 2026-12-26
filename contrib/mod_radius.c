@@ -3061,6 +3061,7 @@ static int radius_start_accting(void) {
     if (res < 0) {
       int xerrno = errno;
 
+      (void) close(sockfd);
       (void) pr_log_writefile(radius_logfd, MOD_RADIUS_VERSION,
         "building RADIUS accounting packet failed: %s", strerror(xerrno));
 
@@ -3290,6 +3291,7 @@ static int radius_stop_accting(void) {
     if (res < 0) {
       int xerrno = errno;
 
+      (void) close(sockfd);
       (void) pr_log_writefile(radius_logfd, MOD_RADIUS_VERSION,
         "building RADIUS accounting packet failed: %s", strerror(xerrno));
 
@@ -3714,6 +3716,7 @@ MODRET radius_pre_pass(cmd_rec *cmd) {
     if (res < 0) {
       int xerrno = errno;
 
+      (void) close(sockfd);
       pr_response_add_err(R_501, _("Login incorrect."));
       pr_cmd_set_errno(cmd, xerrno);
       return PR_ERROR(cmd);
