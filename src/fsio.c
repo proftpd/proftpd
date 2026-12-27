@@ -1692,16 +1692,12 @@ static pr_fs_t *lookup_file_fs(const char *path, char **deref, int op) {
   }
 
   if (res != -1) {
-    linkbuf[res] = '\0';
+    /* The link target was read into linkbuf starting at offset two, leaving
+     * room for the "./" prefix; terminate and scan it there.
+     */
+    linkbuf[res+2] = '\0';
 
-    if (strchr(linkbuf, '/') == NULL) {
-      if (res + 3 > PR_TUNABLE_PATH_MAX) {
-        res = PR_TUNABLE_PATH_MAX - 3;
-      }
-
-      memmove(&linkbuf[2], linkbuf, res + 1);
-
-      linkbuf[res+2] = '\0';
+    if (strchr(&linkbuf[2], '/') == NULL) {
       linkbuf[0] = '.';
       linkbuf[1] = '/';
       return lookup_file_canon_fs(linkbuf, deref, op);
