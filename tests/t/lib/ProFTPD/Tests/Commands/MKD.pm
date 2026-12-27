@@ -2176,7 +2176,11 @@ sub mkd_embedded_cr_bug4167 {
         $sub_dir = '/private' . $sub_dir;
       }
 
-      $expected = "\"$sub_dir\" - Directory successfully created";
+      # As in our command, a CR in the reply is followed by a NUL (Issue #2636).
+      my $encoded_dir = $sub_dir;
+      $encoded_dir =~ s/\015/\015\00/g;
+
+      $expected = "\"$encoded_dir\" - Directory successfully created";
       $self->assert($expected eq $resp_msg,
         test_msg("Expected response message '$expected', got '$resp_msg'"));
 

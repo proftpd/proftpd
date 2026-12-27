@@ -773,6 +773,66 @@ START_TEST (netio_telnet_gets_telnet_do_test) {
 }
 END_TEST
 
+START_TEST (netio_telnet_gets_telnet_option_zero_test) {
+  register unsigned int i;
+  struct {
+    unsigned char request, reply;
+  } opts[] = {
+    { TELNET_WILL, TELNET_DONT },
+    { TELNET_WONT, TELNET_DONT },
+    { TELNET_DO, TELNET_WONT },
+    { TELNET_DONT, TELNET_WONT }
+  };
+
+  for (i = 0; i < sizeof(opts) / sizeof(opts[0]); i++) {
+    char buf[256], *res;
+    pr_netio_stream_t *in, *out;
+    pr_buffer_t *pbuf;
+    int len, out_fd, xerrno;
+
+    in = pr_netio_open(p, PR_NETIO_STRM_CTRL, -1, PR_NETIO_IO_RD);
+
+    out_fd = open_tmpfile();
+    out = pr_netio_open(p, PR_NETIO_STRM_CTRL, out_fd, PR_NETIO_IO_WR);
+
+    pr_netio_buffer_alloc(in);
+    pbuf = in->strm_buf;
+
+    len = snprintf(pbuf->buf, pbuf->buflen-1, "Hello, %c%c%cWorld!\n",
+      TELNET_IAC, opts[i].request, 0);
+    pbuf->remaining = pbuf->buflen - len;
+    pbuf->current = pbuf->buf;
+
+    buf[sizeof(buf)-1] = '\0';
+
+    res = pr_netio_telnet_gets(buf, sizeof(buf)-1, in, out);
+    xerrno = errno;
+
+    pr_netio_close(in);
+
+    ck_assert_msg(res != NULL, "Failed to get string from stream: (%d) %s",
+      xerrno, strerror(xerrno));
+    ck_assert_msg(strcmp(buf, "Hello, World!\n") == 0,
+      "Expected string 'Hello, World!', got '%s'", buf);
+
+    /* Rewind the output stream fd. */
+    lseek(out_fd, 0, SEEK_SET);
+    len = read(out_fd, buf, sizeof(buf)-1);
+    pr_netio_close(out);
+
+    ck_assert_msg(len == 3,
+      "Expected to read 3 bytes from output stream, got %d", len);
+    ck_assert_msg(buf[0] == (char) TELNET_IAC,
+      "Expected IAC at index 0, got %d", buf[0]);
+    ck_assert_msg(buf[1] == (char) opts[i].reply,
+      "Expected %d at index 1, got %d", opts[i].reply, buf[1]);
+    ck_assert_msg(buf[2] == 0, "Expected 0 at index 2, got %d", buf[2]);
+
+    test_cleanup();
+  }
+}
+END_TEST
+
 START_TEST (netio_telnet_gets_telnet_bare_do_test) {
   char buf[256], *cmd, *res, telnet_opt;
   pr_netio_stream_t *in, *out;
@@ -2562,6 +2622,7 @@ Suite *tests_get_netio_suite(void) {
   tcase_add_test(testcase, netio_telnet_gets_telnet_wont_test);
   tcase_add_test(testcase, netio_telnet_gets_telnet_bare_wont_test);
   tcase_add_test(testcase, netio_telnet_gets_telnet_do_test);
+  tcase_add_test(testcase, netio_telnet_gets_telnet_option_zero_test);
   tcase_add_test(testcase, netio_telnet_gets_telnet_bare_do_test);
   tcase_add_test(testcase, netio_telnet_gets_telnet_dont_test);
   tcase_add_test(testcase, netio_telnet_gets_telnet_bare_dont_test);
