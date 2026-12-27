@@ -1815,6 +1815,13 @@ static int handle_userauth_req(struct ssh2_packet *pkt, char **service) {
     pr_cmd_dispatch_phase(cmd, POST_CMD_ERR, 0);
     pr_cmd_dispatch_phase(cmd, LOG_CMD_ERR, 0);
 
+    /* The success handler may have set these session fields using memory
+     * from pkt->pool before failing; that pool is destroyed once we return,
+     * so clear them, as mod_auth does on its auth failure path.
+     */
+    session.user = session.user_homedir = session.group = NULL;
+    session.gids = session.groups = NULL;
+
     if (send_userauth_failure(NULL) < 0) {
       return -1;
     }
