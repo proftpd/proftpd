@@ -81,21 +81,6 @@ int sftp_auth_kbdint(struct ssh2_packet *pkt, cmd_rec *pass_cmd,
     return 0;
   }
 
-  pw = pr_auth_getpwnam(pkt->pool, user);
-  if (pw == NULL) {
-    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-      "no account for user '%s' found", user);
-
-    pr_log_auth(PR_LOG_NOTICE,
-      "USER %s: no such user found from %s [%s] to %s:%d", user,
-      session.c->remote_name, pr_netaddr_get_ipstr(session.c->remote_addr),
-      pr_netaddr_get_ipstr(session.c->local_addr), session.c->local_port);
-
-    *send_userauth_fail = TRUE;
-    errno = ENOENT;
-    return 0;
-  }
-
   cipher_algo = sftp_cipher_get_read_algo();
   mac_algo = sftp_mac_get_read_algo();
 
@@ -126,6 +111,21 @@ int sftp_auth_kbdint(struct ssh2_packet *pkt, cmd_rec *pass_cmd,
       errno = EPERM;
       return 0;
     }
+  }
+
+  pw = pr_auth_getpwnam(pkt->pool, user);
+  if (pw == NULL) {
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "no account for user '%s' found", user);
+
+    pr_log_auth(PR_LOG_NOTICE,
+      "USER %s: no such user found from %s [%s] to %s:%d", user,
+      session.c->remote_name, pr_netaddr_get_ipstr(session.c->remote_addr),
+      pr_netaddr_get_ipstr(session.c->local_addr), session.c->local_port);
+
+    *send_userauth_fail = TRUE;
+    errno = ENOENT;
+    return 0;
   }
 
   /* XXX Read off the deprecated language string. */
