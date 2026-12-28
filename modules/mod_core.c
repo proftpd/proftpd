@@ -4290,7 +4290,8 @@ MODRET core_eprt(cmd_rec *cmd) {
   int family = 0, port_num, res;
   unsigned short port = 0;
   int *root_revoke = NULL;
-  char delim = '\0', *argstr = pstrdup(cmd->tmp_pool, cmd->argv[1]);
+  char delim = '\0', *argstr = NULL;
+  size_t argstrlen = 0;
   char *tmp = NULL;
   config_rec *c;
   const char *proto;
@@ -4341,6 +4342,22 @@ MODRET core_eprt(cmd_rec *cmd) {
 
     pr_cmd_set_errno(cmd, EPERM);
     errno = EPERM;
+    return PR_ERROR(cmd);
+  }
+
+  argstr = pstrdup(cmd->tmp_pool, cmd->argv[1]);
+  argstrlen = strlen(argstr);
+
+  if (argstrlen == 0) {
+    /* Unexpected, but clever/malicious clients might try to send us an empty
+     * parameter.
+     */
+    pr_log_debug(DEBUG3, "badly formatted EPRT argument: '%s'",
+      (char *) cmd->argv[1]);
+    pr_response_add_err(R_501, _("Illegal EPRT command"));
+
+    pr_cmd_set_errno(cmd, EINVAL);
+    errno = EINVAL;
     return PR_ERROR(cmd);
   }
 
