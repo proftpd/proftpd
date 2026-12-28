@@ -1485,6 +1485,23 @@ MODRET xfer_pre_stor(cmd_rec *cmd) {
     return PR_ERROR(cmd);
   }
 
+  if (session.restart_pos > 0) {
+    /* Ensure that non-zero REST parameters fail for nonexistent files; see
+     * Issue #2623.
+     */
+    if (exists2(cmd->tmp_pool, path) == FALSE) {
+      int xerrno = EPERM;
+
+      pr_log_debug(DEBUG8, "REST %lu on nonexistent path '%s' not permitted",
+        (unsigned long) session.restart_pos, path);
+      pr_response_add_err(R_550, "%s: %s", cmd->arg, strerror(xerrno));
+
+      pr_cmd_set_errno(cmd, xerrno);
+      errno = xerrno;
+      return PR_ERROR(cmd);
+    }
+  }
+
   fmode = file_mode2(cmd->tmp_pool, path);
 
   allow_overwrite = get_param_ptr(CURRENT_CONF, "AllowOverwrite", FALSE);
@@ -2801,12 +2818,29 @@ MODRET xfer_pre_retr(cmd_rec *cmd) {
     int xerrno = errno;
 
     pr_log_debug(DEBUG8, "%s %s denied by <Limit> configuration",
-        (char *) cmd->argv[0], cmd->arg);
+      (char *) cmd->argv[0], cmd->arg);
     pr_response_add_err(R_550, "%s: %s", cmd->arg, strerror(xerrno));
 
     pr_cmd_set_errno(cmd, xerrno);
     errno = xerrno;
     return PR_ERROR(cmd);
+  }
+
+  if (session.restart_pos > 0) {
+    /* Ensure that non-zero REST parameters fail for nonexistent files; see
+     * Issue #2623.
+     */
+    if (exists2(cmd->tmp_pool, dir) == FALSE) {
+      int xerrno = EPERM;
+
+      pr_log_debug(DEBUG8, "REST %lu on nonexistent path '%s' not permitted",
+        (unsigned long) session.restart_pos, dir);
+      pr_response_add_err(R_550, "%s: %s", cmd->arg, strerror(xerrno));
+
+      pr_cmd_set_errno(cmd, xerrno);
+      errno = xerrno;
+      return PR_ERROR(cmd);
+    }
   }
 
   /* Check for UseSendfile. */
