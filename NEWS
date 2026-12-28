@@ -21,6 +21,8 @@
   existing file when AllowOverwrite is on.
 - Issue 2633 - Unauthenticated FTP SITE CHMOD/CHGRP results in two 530 replies
   causing protocol desynchronization.
+- Issue 2642 - Missing proper FTP responses to data transfer commands after
+  EPSV ALL sent.
 
 1.3.9g - Released 16-Dec-2026
 --------------------------------
