@@ -4347,6 +4347,16 @@ MODRET core_eprt(cmd_rec *cmd) {
   /* Format is <d>proto<d>ip address<d>port<d> (ASCII in network order),
    * where <d> is an arbitrary delimiter character.
    */
+  if (*argstr == '\0') {
+    pr_log_debug(DEBUG3, "badly formatted EPRT argument: '%s'",
+      (char *) cmd->argv[1]);
+    pr_response_add_err(R_501, _("Illegal EPRT command"));
+
+    pr_cmd_set_errno(cmd, EPERM);
+    errno = EPERM;
+    return PR_ERROR(cmd);
+  }
+
   delim = *argstr++;
 
   /* atoi() will happily ignore any trailing non-numeric characters, so feeding
