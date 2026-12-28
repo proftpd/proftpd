@@ -6,6 +6,7 @@ use strict;
 
 use File::Spec;
 use IO::Handle;
+use IO::Socket::INET;
 
 use ProFTPD::TestSuite::FTP;
 use ProFTPD::TestSuite::Utils qw(:auth :config :features :running :test :testsuite);
@@ -32,12 +33,17 @@ my $TESTS = {
 
   epsv_all_ok => {
     order => ++$order,
-    test_class => [qw(feature_ipv6 forking)],
+    test_class => [qw(forking)],
+  },
+
+  epsv_all_list_issue2642 => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
   },
 
   epsv_all_data_abort_issue2255 => {
     order => ++$order,
-    test_class => [qw(bug feature_ipv6 forking)],
+    test_class => [qw(bug forking)],
   },
 
   epsv_fails_login_required => {
@@ -405,6 +411,179 @@ sub epsv_all_ok {
         test_msg("Expected response message '$expected', got '$resp_msg'"));
 
       $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub epsv_all_list_issue2642 {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cmds');
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      # For this test, we cannot use the (wrapped) Net::FTP client, as it
+      # insists on doing a PORT or PASV command prior to e.g. LIST, and for
+      # this test, after an ESPV ALL, such commands are properly rejected.
+
+      my $client = IO::Socket::INET->new(
+        PeerHost => '127.0.0.1',
+        PeerPort => $port,
+        Proto => 'tcp',
+        Type => SOCK_STREAM,
+        Timeout => 10,
+      );
+      unless ($client) {
+        die("Can't connect to 127.0.0.1:$port: $!");
+      }
+
+      # Read the banner
+      my $banner = <$client>;
+      $banner =~ s/\r\n$//;
+      chomp($banner);
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Received banner: $banner\n";
+      }
+
+      my $cmd = "USER $setup->{user}\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Sending command: $cmd";
+      }
+
+      $client->print($cmd);
+      $client->flush();
+
+      my $resp = <$client>;
+      $resp =~ s/\r\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Received response: $resp\n";
+      }
+
+      $cmd = "PASS $setup->{passwd}\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Sending command: PASS ...\n";
+      }
+
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      $resp =~ s/\r\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Received response: $resp\n";
+      }
+
+      $cmd = "EPSV ALL\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Sending command: $cmd";
+      }
+
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      $resp =~ s/\r\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Received response: $resp\n";
+      }
+
+      my $expected = '200 EPSV ALL command successful';
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "LIST -l\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Sending command: $cmd";
+      }
+
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      $resp =~ s/\r\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Received response: $resp\n";
+      }
+
+      $expected = '425 Unable to build data connection: Operation not permitted';
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "QUIT\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Sending command: $cmd";
+      }
+
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      $resp =~ s/\r\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Received response: $resp\n";
+      }
+
+      $expected = '221 Goodbye.';
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $client->close();
     };
     if ($@) {
       $ex = $@;

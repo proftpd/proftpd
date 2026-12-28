@@ -25,6 +25,8 @@
 - Issue 2623 - Reject FTP STOR/APPE with non-zero REST before file creation.
 - Issue 2633 - Unauthenticated FTP SITE CHMOD/CHGRP results in two 530 replies
   causing protocol desynchronization.
+- Issue 2642 - Missing proper FTP responses to data transfer commands after
+  EPSV ALL sent.
 
 1.3.10rc7 - Released 16-Dec-2026
 --------------------------------
