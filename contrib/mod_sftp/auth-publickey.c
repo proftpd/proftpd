@@ -92,7 +92,6 @@ int sftp_auth_publickey(struct ssh2_packet *pkt, cmd_rec *pass_cmd,
   char *pubkey_algo = NULL;
   const char *fp = NULL, *fp_algo = NULL;
   uint32_t pubkey_len;
-  struct passwd *pw;
 
   if (pr_cmd_dispatch_phase(pass_cmd, PRE_CMD, 0) < 0) {
     (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
@@ -280,21 +279,6 @@ int sftp_auth_publickey(struct ssh2_packet *pkt, cmd_rec *pass_cmd,
     (void) pr_table_add(session.notes, k, v, 0);
   }
 
-  pw = pr_auth_getpwnam(pkt->pool, user);
-  if (pw == NULL) {
-    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-      "no account for user '%s' found", user);
-
-    pr_log_auth(PR_LOG_NOTICE,
-      "USER %s: no such user found from %s [%s] to %s:%d", user,
-      session.c->remote_name, pr_netaddr_get_ipstr(session.c->remote_addr),
-      pr_netaddr_get_ipstr(session.c->local_addr), session.c->local_port);
-
-    *send_userauth_fail = TRUE;
-    errno = ENOENT;
-    return 0;
-  }
-
   if (have_signature == FALSE) {
     /* We don't perform the actual authentication just yet; we need to
      * let the client know that the pubkey algorithms are acceptable.
@@ -306,9 +290,25 @@ int sftp_auth_publickey(struct ssh2_packet *pkt, cmd_rec *pass_cmd,
     return 0;
 
   } else {
+    struct passwd *pw;
     const unsigned char *id;
     unsigned char *buf2, *ptr2, *signature_data;
     uint32_t buflen2, bufsz2, id_len, signature_len;
+
+    pw = pr_auth_getpwnam(pkt->pool, user);
+    if (pw == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "no account for user '%s' found", user);
+
+      pr_log_auth(PR_LOG_NOTICE,
+        "USER %s: no such user found from %s [%s] to %s:%d", user,
+        session.c->remote_name, pr_netaddr_get_ipstr(session.c->remote_addr),
+        pr_netaddr_get_ipstr(session.c->local_addr), session.c->local_port);
+
+      *send_userauth_fail = TRUE;
+      errno = ENOENT;
+      return 0;
+    }
 
     signature_len = sftp_msg_read_int(pkt->pool, buf, buflen);
     signature_data = sftp_msg_read_data(pkt->pool, buf, buflen, signature_len);
