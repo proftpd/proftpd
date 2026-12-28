@@ -563,9 +563,21 @@ modret_t *site_dispatch(cmd_rec *cmd) {
 
   for (i = 0; site_commands[i].command; i++) {
     if (strcmp(cmd->argv[0], site_commands[i].command) == 0) {
-      if (site_commands[i].requires_auth && cmd_auth_chk &&
+      if (site_commands[i].requires_auth == TRUE &&
+          cmd_auth_chk != NULL &&
           !cmd_auth_chk(cmd)) {
-        pr_response_send(R_530, _("Please login with USER and PASS"));
+        const void *already_checked = NULL;
+
+        /* As of Issue #2003, the authentication check callback may itself
+         * have enqueued an error response.  Check for this before adding
+         * our own here, to avoid protocol desynchronization (Issue #2633).
+         */
+
+        already_checked = pr_table_get(cmd->notes, "mod_auth.checked-auth",
+          NULL);
+        if (already_checked == NULL) {
+          pr_response_add_err(R_530, _("Please login with USER and PASS"));
+        }
 
         pr_cmd_set_errno(cmd, EPERM);
         errno = EPERM;
