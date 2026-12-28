@@ -4930,8 +4930,11 @@ static int fxp_handle_ext_copy_data(struct fxp_packet *fxp,
       strerror(errno));
   }
 
+  /* We need to have valid file (and not directory) handles. */
   if (src_fxh == NULL ||
-      dst_fxh == NULL) {
+      src_fxh->fh == NULL ||
+      dst_fxh == NULL ||
+      dst_fxh->fh == NULL) {
     status_code = SSH2_FX_INVALID_HANDLE;
 
     pr_trace_msg(trace_channel, 8, "sending response: STATUS %lu '%s'",
