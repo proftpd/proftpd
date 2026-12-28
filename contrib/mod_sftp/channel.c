@@ -1113,7 +1113,7 @@ static int handle_signal_channel(struct ssh2_channel *chan,
   sig_name = sftp_msg_read_string(pkt->pool, buf, buflen);
 
   (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-    "'signal' channel request: SIG%s", sig_name);
+    "'signal' channel request: SIG%.100s", sig_name);
 
   if (strcmp(sig_name, "ABRT") == 0) {
     res = raise(SIGABRT);
@@ -1163,7 +1163,7 @@ static int handle_signal_channel(struct ssh2_channel *chan,
 
   } else {
     (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
-      "unknown signal name 'SIG%s'", sig_name);
+      "unknown signal name 'SIG%.100s'", sig_name);
     res = -1;
   }
 
