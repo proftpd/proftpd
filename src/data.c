@@ -537,6 +537,14 @@ int pr_data_open(char *filename, char *reason, int direction, off_t size) {
      * data connection...
      */
     if (session.d == NULL) {
+      if (session.sf_flags & SF_EPSV_ALL) {
+        /* For 'EPSV ALL' state, we also need to provide an error response for
+         * this particular situation (Issue #2642).
+         */
+        pr_response_add_err(R_425, _("Unable to build data connection: %s"),
+          strerror(EPERM));
+      }
+
       errno = EINVAL;
       return -1;
     }
