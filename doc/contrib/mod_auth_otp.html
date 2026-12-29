@@ -310,10 +310,11 @@ To get the base32-encoded shared key using <code>google-authenticator</code>:
   &lt;IfModule mod_sql.c&gt;
     ...
 
-    # Notice that for time-based counters, we do <b>not</b> need to retrieve
-    # the auth_otp.counter column; the counter value is determined from the
-    # system clock.
-    SQLNamedQuery get-user-totp SELECT "secret FROM auth_otp WHERE user = \'%{0}\'"
+    # For time-based codes, the auth_otp.counter column is used to make sure
+    # that each code is accepted only once.  If the query does <b>not</b>
+    # retrieve this column, then a code can be used repeatedly, for up to 90
+    # seconds.
+    SQLNamedQuery get-user-totp SELECT "secret, counter FROM auth_otp WHERE user = \'%{0}\'"
     SQLNamedQuery update-user-totp UPDATE "counter = %{1} WHERE user = \'%{0}\'" auth_otp
   &lt;/IfModule&gt;
 </pre>

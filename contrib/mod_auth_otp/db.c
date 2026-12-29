@@ -251,10 +251,16 @@ int auth_otp_db_get_user_info(pool *p, struct auth_otp_db *dbh,
   sql_data = (array_header *) sql_res->data;
 
   /* The expected number of items in the result set depends on whether we
-   * want/need the HOTP counter.  If not, then it's only 1 (for the secret),
-   * otherwise 2 (secret and current counter).
+   * need the counter.  If not, then it's only 1 (for the secret), otherwise 2
+   * (secret and current counter).
    */
-  nvalues = (counter ? 2 : 1);
+  if (counter != NULL &&
+      have_counter == NULL) {
+    nvalues = 2;
+
+  } else {
+    nvalues = 1;
+  }
 
   if (sql_data->nelts < nvalues) {
     if (sql_data->nelts > 0) {

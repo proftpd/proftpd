@@ -312,31 +312,43 @@ static int check_otp_code(pool *p, const char *user, const char *user_otp,
   return -1;
 }
 
+/* Checks the code for the given timestamp.  A TOTP code can be used only once
+ * (see RFC 6238, Section 5.2): once a code has been accepted, only the codes
+ * of later time steps are valid.
+ */
+static int check_totp_code(pool *p, const char *user, const char *user_otp,
+    const unsigned char *secret, size_t secret_len, unsigned long ts,
+    unsigned long next_time_step) {
+  int res;
+
+  res = check_otp_code(p, user, user_otp, secret, secret_len, ts);
+  if (res == 0 &&
+      (ts / AUTH_OTP_TOTP_TIMESTEP_SECS) < next_time_step) {
+    (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
+      "user '%s' provided a TOTP code which has already been used, or which is "
+      "older than the last used code", user);
+    return -1;
+  }
+
+  return res;
+}
+
+/* Stores the lowest counter (HOTP) or time step (TOTP) whose code can still be
+ * used, after the code for the given counter/timestamp has been used.
+ */
 static int update_otp_counter(pool *p, const char *user,
-    unsigned long next_counter) {
+    unsigned long used_counter) {
   int res = 0;
 
-  if (auth_otp_algo == AUTH_OTP_ALGO_HOTP) {
-    int lock;
+  if (auth_otp_algo != AUTH_OTP_ALGO_HOTP) {
+    used_counter /= AUTH_OTP_TOTP_TIMESTEP_SECS;
+  }
 
-    lock = auth_otp_db_wlock(dbh);
-    if (lock < 0) {
-      (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
-        "failed to write-lock AuthOTPTable: %s", strerror(errno));
-    }
-
-    res = auth_otp_db_update_counter(dbh, user, next_counter);
-    if (res < 0) {
-      (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
-        "error updating AuthOTPTable for HOTP counter for user '%s': %s",
-        user, strerror(errno));
-    }
-
-    lock = auth_otp_db_unlock(dbh);
-    if (lock < 0) {
-      (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
-        "failed to unlock AuthOTPTable: %s", strerror(errno));
-    }
+  res = auth_otp_db_update_counter(dbh, user, used_counter + 1);
+  if (res < 0) {
+    (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
+      "error updating AuthOTPTable for OTP counter for user '%s': %s",
+      user, strerror(errno));
   }
 
   return res;
@@ -348,7 +360,7 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
   int have_counter = FALSE, res = 0, xerrno = 0;
   const unsigned char *secret = NULL;
   size_t secret_len = 0;
-  unsigned long counter = 0, *counter_ptr = NULL, next_counter = 0;
+  unsigned long counter = 0, next_counter = 0, next_time_step = 0;
 
   if (user_otp == NULL ||
       (strlen(user_otp) == 0)) {
@@ -358,25 +370,6 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
       "FAILED: user '%s' provided invalid OTP code", user);
     auth_otp_auth_code = PR_AUTH_BADPWD;
     return -1;
-  }
-
-  switch (auth_otp_algo) {
-    case AUTH_OTP_ALGO_TOTP_SHA1:
-    case AUTH_OTP_ALGO_TOTP_SHA256:
-    case AUTH_OTP_ALGO_TOTP_SHA512: {
-      counter = (unsigned long) time(NULL);
-      have_counter = TRUE;
-      break;
-    }
-
-    case AUTH_OTP_ALGO_HOTP:
-      counter_ptr = &counter;
-      break;
-
-    default:
-      pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
-        "unsupported AuthOTPAlgorithm configured");
-      return 0;
   }
 
   /* Hold the lock from reading the counter until it has been updated
@@ -405,9 +398,39 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
     }
   }
 
-  res = auth_otp_db_get_user_info(p, dbh, user, &secret, &secret_len,
-    counter_ptr, &have_counter);
-  xerrno = errno;
+  switch (auth_otp_algo) {
+    case AUTH_OTP_ALGO_TOTP_SHA1:
+    case AUTH_OTP_ALGO_TOTP_SHA256:
+    case AUTH_OTP_ALGO_TOTP_SHA512: {
+      counter = (unsigned long) time(NULL);
+
+      /* The counter is optional for TOTP; without it, we cannot tell whether
+       * a code has already been used.
+       */
+      res = auth_otp_db_get_user_info(p, dbh, user, &secret, &secret_len,
+        &next_time_step, &have_counter);
+      xerrno = errno;
+      break;
+    }
+
+    case AUTH_OTP_ALGO_HOTP:
+      have_counter = TRUE;
+      res = auth_otp_db_get_user_info(p, dbh, user, &secret, &secret_len,
+        &counter, NULL);
+      xerrno = errno;
+      break;
+
+    default:
+      pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
+        "unsupported AuthOTPAlgorithm configured");
+
+      if (auth_otp_db_unlock(dbh) < 0) {
+        (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
+          "failed to unlock AuthOTPTable: %s", strerror(errno));
+      }
+
+      return 0;
+  }
 
   if (res < 0) {
     if (xerrno == ENOENT) {
@@ -463,7 +486,14 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
 
   auth_otp_found_user_entry = TRUE;
 
-  res = check_otp_code(p, user, user_otp, secret, secret_len, counter);
+  if (auth_otp_algo == AUTH_OTP_ALGO_HOTP) {
+    res = check_otp_code(p, user, user_otp, secret, secret_len, counter);
+
+  } else {
+    res = check_totp_code(p, user, user_otp, secret, secret_len, counter,
+      next_time_step);
+  }
+
   if (res == 0) {
     pr_memscrub((char *) secret, secret_len);
 
@@ -474,7 +504,7 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
      * e.g. for clock drift.
      */
     if (have_counter == TRUE) {
-      update_otp_counter(p, user, counter + 1);
+      update_otp_counter(p, user, counter);
     }
 
     if (auth_otp_db_unlock(dbh) < 0) {
@@ -511,7 +541,8 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
     case AUTH_OTP_ALGO_TOTP_SHA256:
     case AUTH_OTP_ALGO_TOTP_SHA512:
       next_counter = counter - AUTH_OTP_TOTP_TIMESTEP_SECS;
-      res = check_otp_code(p, user, user_otp, secret, secret_len, next_counter);
+      res = check_totp_code(p, user, user_otp, secret, secret_len,
+        next_counter, next_time_step);
       break;
 
     default:
@@ -536,7 +567,7 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
      * for HOTP.  Hmm.
      */
     if (have_counter == TRUE) {
-      update_otp_counter(p, user, counter + 1);
+      update_otp_counter(p, user, next_counter);
     }
 
     if (auth_otp_db_unlock(dbh) < 0) {
@@ -554,22 +585,23 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
   switch (auth_otp_algo) {
     case AUTH_OTP_ALGO_HOTP:
       next_counter = counter + 1;
+      res = check_otp_code(p, user, user_otp, secret, secret_len, next_counter);
       break;
 
     case AUTH_OTP_ALGO_TOTP_SHA1:
     case AUTH_OTP_ALGO_TOTP_SHA256:
     case AUTH_OTP_ALGO_TOTP_SHA512:
       next_counter = counter + AUTH_OTP_TOTP_TIMESTEP_SECS;
+      res = check_totp_code(p, user, user_otp, secret, secret_len,
+        next_counter, next_time_step);
       break;
 
     default:
+      res = -1;
       break;
   }
 
-  res = check_otp_code(p, user, user_otp, secret, secret_len, next_counter);
   if (res == 0) {
-    unsigned long advanced_counter;
-
     pr_memscrub((char *) secret, secret_len);
 
     pr_trace_msg(trace_channel, 3,
@@ -586,17 +618,8 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
      * for HOTP.  Hmm.
      */
 
-    advanced_counter = counter + 1;
-
-    if (auth_otp_algo == AUTH_OTP_ALGO_HOTP) {
-      /* Advance the HOTP counter past the code just used, so that it cannot
-       * be used again.
-       */
-      advanced_counter = next_counter + 1;
-    }
-
     if (have_counter == TRUE) {
-      update_otp_counter(p, user, advanced_counter);
+      update_otp_counter(p, user, next_counter);
     }
 
     if (auth_otp_db_unlock(dbh) < 0) {
