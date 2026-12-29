@@ -2656,7 +2656,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $oath = Authen::OATH->new();
       my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
@@ -2693,7 +2694,7 @@ EOS
 
   eval {
     if (open(my $fh, "< $setup->{log_file}")) {
-      my $rlock_ok = 0;
+      my $wlock_ok = 0;
       my $unlock_ok = 0;
 
       while (my $line = <$fh>) {
@@ -2703,8 +2704,8 @@ EOS
           print STDERR "# $line\n";
         }
 
-        if ($line =~ /read\-lock of AuthOTPTableLock fd .*? successful/) {
-          $rlock_ok = 1;
+        if ($line =~ /write\-lock of AuthOTPTableLock fd .*? successful/) {
+          $wlock_ok = 1;
         }
 
         if ($line =~ /unlock of AuthOTPTableLock fd .*? successful/) {
@@ -2715,8 +2716,8 @@ EOS
 
       close($fh);
 
-      $self->assert($rlock_ok,
-        test_msg("Did not see expected read-lock trace message"));
+      $self->assert($wlock_ok,
+        test_msg("Did not see expected write-lock trace message"));
       $self->assert($unlock_ok,
         test_msg("Did not see expected unlock trace message"));
 
@@ -2834,7 +2835,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $oath = Authen::OATH->new();
       my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
@@ -2871,7 +2873,7 @@ EOS
 
   eval {
     if (open(my $fh, "< $setup->{log_file}")) {
-      my $rlock_ok = 0;
+      my $wlock_ok = 0;
       my $unlock_ok = 0;
 
       while (my $line = <$fh>) {
@@ -2881,8 +2883,8 @@ EOS
           print STDERR "# $line\n";
         }
 
-        if ($line =~ /read\-lock of AuthOTPTableLock fd .*? successful/) {
-          $rlock_ok = 1;
+        if ($line =~ /write\-lock of AuthOTPTableLock fd .*? successful/) {
+          $wlock_ok = 1;
         }
 
         if ($line =~ /unlock of AuthOTPTableLock fd .*? successful/) {
@@ -2893,8 +2895,8 @@ EOS
 
       close($fh);
 
-      $self->assert($rlock_ok,
-        test_msg("Did not see expected read-lock trace message"));
+      $self->assert($wlock_ok,
+        test_msg("Did not see expected write-lock trace message"));
       $self->assert($unlock_ok,
         test_msg("Did not see expected unlock trace message"));
 
