@@ -74,7 +74,7 @@ static void xfer_timeout_session_ev(const void *, void *);
 static void xfer_timeout_stalled_ev(const void *, void *);
 static int xfer_sess_init(void);
 
-/* Used for MaxTransfersPerHost and TransferRate */
+/* Used for MaxTransfersPerHost, MaxTransfersPerUser and TransferRate */
 static int xfer_parse_cmdlist(const char *, config_rec *, char *);
 
 module xfer_module;
@@ -283,12 +283,19 @@ static int xfer_check_limit(cmd_rec *cmd) {
 
   c = find_config(CURRENT_CONF, CONF_PARAM, "MaxTransfersPerHost", FALSE);
   while (c != NULL) {
-    char *xfer_cmd = NULL, **cmdlist = (char **) c->argv[0];
+    char *xfer_cmd = NULL, **cmdlist;
     unsigned char matched_cmd = FALSE;
     unsigned int curr = 0, max = 0;
     pr_scoreboard_entry_t *score = NULL;
 
     pr_signals_handle();
+
+    cmdlist = (char **) c->argv[0];
+    if (cmdlist == NULL) {
+      pr_trace_msg(trace_channel, 3, "%s",
+        "invalid command list found in MaxTransfersPerHost config, ignoring");
+      break;
+    }
 
     /* Does this MaxTransfersPerHost apply to the current command?  Note: this
      * could be made more efficient by using bitmasks rather than string
@@ -377,12 +384,19 @@ static int xfer_check_limit(cmd_rec *cmd) {
 
   c = find_config(CURRENT_CONF, CONF_PARAM, "MaxTransfersPerUser", FALSE);
   while (c != NULL) {
-    char *xfer_cmd = NULL, **cmdlist = (char **) c->argv[0];
+    char *xfer_cmd = NULL, **cmdlist;
     unsigned char matched_cmd = FALSE;
     unsigned int curr = 0, max = 0;
     pr_scoreboard_entry_t *score = NULL;
 
     pr_signals_handle();
+
+    cmdlist = (char **) c->argv[0];
+    if (cmdlist == NULL) {
+      pr_trace_msg(trace_channel, 3, "%s",
+        "invalid command list found in MaxTransfersPerUser config, ignoring");
+      break;
+    }
 
     /* Does this MaxTransfersPerUser apply to the current command?  Note: this
      * could be made more efficient by using bitmasks rather than string
