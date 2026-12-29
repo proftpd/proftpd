@@ -1407,7 +1407,8 @@ static char *sql_realuser(cmd_rec *cmd) {
 static int sql_define_conn(pool *p, const char *conn_name, const char *user,
     const char *passwd, const char *info, const char *ttl,
     const char *ssl_cert_file, const char *ssl_key_file,
-    const char *ssl_ca_file, const char *ssl_ca_dir, const char *ssl_ciphers) {
+    const char *ssl_ca_file, const char *ssl_ca_dir, const char *ssl_ciphers,
+    const char *ssl_verify_identity) {
   cmd_rec *cmd = NULL;
   modret_t *mr = NULL;
 
@@ -1418,9 +1419,10 @@ static int sql_define_conn(pool *p, const char *conn_name, const char *user,
       ssl_key_file != NULL ||
       ssl_ca_file != NULL ||
       ssl_ca_dir != NULL ||
-      ssl_ciphers != NULL) {
-    cmd = sql_make_cmd(p, 10, conn_name, user, passwd, info, ttl, ssl_cert_file,
-      ssl_key_file, ssl_ca_file, ssl_ca_dir, ssl_ciphers);
+      ssl_ciphers != NULL ||
+      ssl_verify_identity != NULL) {
+    cmd = sql_make_cmd(p, 11, conn_name, user, passwd, info, ttl, ssl_cert_file,
+      ssl_key_file, ssl_ca_file, ssl_ca_dir, ssl_ciphers, ssl_verify_identity);
 
   } else {
     cmd = sql_make_cmd(p, 5, conn_name, user, passwd, info, ttl);
@@ -5345,6 +5347,7 @@ MODRET set_sqllogonevent(cmd_rec *cmd) {
 
 /* usage: SQLNamedConnectInfo name backend info [user [pass [ttl]]]
  *          [ssl-cert:<path>] [ssl-key:<path>] [ssl-ca:/path] [ssl-ciphers:str]
+ *          [ssl-verify-identity:true]
  */
 MODRET set_sqlnamedconnectinfo(cmd_rec *cmd) {
   register unsigned int i;
@@ -5353,7 +5356,7 @@ MODRET set_sqlnamedconnectinfo(cmd_rec *cmd) {
   char *backend = NULL;
   char **argv = NULL, *info = NULL, *user = "", *pass = "", *ttl = NULL;
   char *ssl_cert_file = NULL, *ssl_key_file = NULL, *ssl_ca_file = NULL;
-  char *ssl_ca_dir = NULL, *ssl_ciphers = NULL;
+  char *ssl_ca_dir = NULL, *ssl_ciphers = NULL, *ssl_verify_identity = NULL;
   struct sql_backend *sb;
   array_header *params;
 
@@ -5391,6 +5394,7 @@ MODRET set_sqlnamedconnectinfo(cmd_rec *cmd) {
         ssl_cert_file = path;
 
       } else {
+        /* TODO: Consider failing here, causing a parse-time failure. */
         pr_log_pri(PR_LOG_NOTICE, MOD_SQL_VERSION
           ": %s: SSL certificate '%s': %s", (char *) cmd->argv[0], path,
           strerror(ENOENT));
@@ -5409,6 +5413,7 @@ MODRET set_sqlnamedconnectinfo(cmd_rec *cmd) {
         ssl_key_file = path;
 
       } else {
+        /* TODO: Consider failing here, causing a parse-time failure. */
         pr_log_pri(PR_LOG_NOTICE, MOD_SQL_VERSION
           ": %s: SSL certificate key '%s': %s", (char *) cmd->argv[0], path,
           strerror(ENOENT));
@@ -5430,6 +5435,7 @@ MODRET set_sqlnamedconnectinfo(cmd_rec *cmd) {
         ssl_ca_dir = path;
 
       } else {
+        /* TODO: Consider failing here, causing a parse-time failure. */
         pr_log_pri(PR_LOG_NOTICE, MOD_SQL_VERSION
           ": %s: SSL CA '%s': %s", (char *) cmd->argv[0], path,
           strerror(ENOENT));
@@ -5444,6 +5450,23 @@ MODRET set_sqlnamedconnectinfo(cmd_rec *cmd) {
       ciphers += 12;
 
       ssl_ciphers = ciphers;
+
+    } else if (strncmp(cmd->argv[i], "ssl-verify-identity:", 20) == 0) {
+      int verify_identity;
+      char *text;
+
+      text = cmd->argv[i];
+
+      /* Advance past the "ssl-verify-identity:" prefix. */
+      text += 20;
+
+      verify_identity = pr_str_is_boolean(text);
+      if (verify_identity < 0) {
+        CONF_ERROR(cmd, pstrcat(cmd->tmp_pool, "SSL verify identity '",
+          text, "': ", strerror(EINVAL), NULL));
+      }
+
+      ssl_verify_identity = text;
 
     } else {
       *((char **) push_array(params)) = cmd->argv[i];
@@ -5480,9 +5503,9 @@ MODRET set_sqlnamedconnectinfo(cmd_rec *cmd) {
     ttl = "0";
   }
 
-  (void) add_config_param_str(cmd->argv[0], 11, conn_name, backend, info, user,
+  (void) add_config_param_str(cmd->argv[0], 12, conn_name, backend, info, user,
     pass, ttl, ssl_cert_file, ssl_key_file, ssl_ca_file, ssl_ca_dir,
-    ssl_ciphers);
+    ssl_ciphers, ssl_verify_identity);
   return PR_HANDLED(cmd);
 }
 
@@ -5828,13 +5851,14 @@ static int sql_openlog(void) {
 
 /* usage: SQLConnectInfo info [user [pass [policy]]]
  *          [ssl-cert:<path>] [ssl-key:<path>] [ssl-ca:/path] [ssl-ciphers:str]
+ *          [ssl-verify-identity:true]
  */
 MODRET set_sqlconnectinfo(cmd_rec *cmd) {
   register unsigned int i;
   int argc = 0;
   char **argv = NULL, *info = NULL, *user = "", *pass = "", *ttl = NULL;
   char *ssl_cert_file = NULL, *ssl_key_file = NULL, *ssl_ca_file = NULL;
-  char *ssl_ca_dir = NULL, *ssl_ciphers = NULL;
+  char *ssl_ca_dir = NULL, *ssl_ciphers = NULL, *ssl_verify_identity = NULL;
   array_header *params;
 
   CHECK_CONF(cmd, CONF_ROOT|CONF_GLOBAL|CONF_VIRTUAL);
@@ -5864,6 +5888,7 @@ MODRET set_sqlconnectinfo(cmd_rec *cmd) {
         ssl_cert_file = path;
 
       } else {
+        /* TODO: Consider failing here, causing a parse-time failure. */
         pr_log_pri(PR_LOG_NOTICE, MOD_SQL_VERSION
           ": %s: SSL certificate '%s': %s", (char *) cmd->argv[0], path,
           strerror(ENOENT));
@@ -5882,6 +5907,7 @@ MODRET set_sqlconnectinfo(cmd_rec *cmd) {
         ssl_key_file = path;
 
       } else {
+        /* TODO: Consider failing here, causing a parse-time failure. */
         pr_log_pri(PR_LOG_NOTICE, MOD_SQL_VERSION
           ": %s: SSL certificate key '%s': %s", (char *) cmd->argv[0], path,
           strerror(ENOENT));
@@ -5903,6 +5929,7 @@ MODRET set_sqlconnectinfo(cmd_rec *cmd) {
         ssl_ca_dir = path;
 
       } else {
+        /* TODO: Consider failing here, causing a parse-time failure. */
         pr_log_pri(PR_LOG_NOTICE, MOD_SQL_VERSION
           ": %s: SSL CA '%s': %s", (char *) cmd->argv[0], path,
           strerror(ENOENT));
@@ -5917,6 +5944,23 @@ MODRET set_sqlconnectinfo(cmd_rec *cmd) {
       ciphers += 12;
 
       ssl_ciphers = ciphers;
+
+    } else if (strncmp(cmd->argv[i], "ssl-verify-identity:", 20) == 0) {
+      int verify_identity;
+      char *text;
+
+      text = cmd->argv[i];
+
+      /* Advance past the "ssl-verify-identity:" prefix. */
+      text += 20;
+
+      verify_identity = pr_str_is_boolean(text);
+      if (verify_identity < 0) {
+        CONF_ERROR(cmd, pstrcat(cmd->tmp_pool, "SSL verify identity '",
+          text, "': ", strerror(EINVAL), NULL));
+      }
+
+      ssl_verify_identity = text;
 
     } else {
       *((char **) push_array(params)) = cmd->argv[i];
@@ -5943,8 +5987,9 @@ MODRET set_sqlconnectinfo(cmd_rec *cmd) {
     ttl = "0";
   }
 
-  (void) add_config_param_str(cmd->argv[0], 9, info, user, pass, ttl,
-    ssl_cert_file, ssl_key_file, ssl_ca_file, ssl_ca_dir, ssl_ciphers);
+  (void) add_config_param_str(cmd->argv[0], 10, info, user, pass, ttl,
+    ssl_cert_file, ssl_key_file, ssl_ca_file, ssl_ca_dir, ssl_ciphers,
+    ssl_verify_identity);
   return PR_HANDLED(cmd);
 }
 
@@ -6800,7 +6845,7 @@ static int sql_sess_init(void) {
 
     if (sql_define_conn(tmp_pool, MOD_SQL_DEF_CONN_NAME, c->argv[1], c->argv[2],
         c->argv[0], c->argv[3], c->argv[4], c->argv[5], c->argv[6], c->argv[7],
-        c->argv[8]) < 0) {
+        c->argv[8], c->argv[9]) < 0) {
       return -1;
     }
 
@@ -6842,7 +6887,7 @@ static int sql_sess_init(void) {
 
         if (sql_define_conn(tmp_pool, c->argv[0], c->argv[3], c->argv[4],
             c->argv[2], c->argv[5], c->argv[6], c->argv[7], c->argv[8],
-            c->argv[9], c->argv[10]) < 0) {
+            c->argv[9], c->argv[10], c->argv[11]) < 0) {
           /* Restore the default connection policy. */
           pr_sql_conn_policy = default_conn_policy;
 

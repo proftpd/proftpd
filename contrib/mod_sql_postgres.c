@@ -90,6 +90,7 @@ struct db_conn_struct {
   const char *ssl_cert_file;
   const char *ssl_key_file;
   const char *ssl_ca_file;
+  int ssl_verify_identity;
 
   const char *connect_string;
 
@@ -672,6 +673,7 @@ MODRET cmd_close(cmd_rec *cmd) {
  *  cmd->argv[7]: SSL CA file
  *  cmd->argv[8]: SSL CA directory
  *  cmd->argv[9]: SSL ciphers
+ *  cmd->argv[10]: SSL verify identity
  *
  * Returns:
  *  either a properly filled error modret_t if the connection could not
@@ -688,7 +690,7 @@ MODRET cmd_defineconnection(cmd_rec *cmd) {
   char *have_host = NULL, *have_port = NULL, *info = NULL, *name = NULL;
   const char *db = NULL, *host = NULL, *port = NULL, *connect_string = NULL;
   const char *ssl_cert_file = NULL, *ssl_key_file = NULL, *ssl_ca_file = NULL;
-  const char *ssl_ciphers = NULL;
+  const char *ssl_verify_identity = NULL;
   conn_entry_t *entry = NULL;
   db_conn_t *conn = NULL;
 
@@ -697,7 +699,7 @@ MODRET cmd_defineconnection(cmd_rec *cmd) {
   sql_check_cmd(cmd, "cmd_defineconnection");
 
   if (cmd->argc < 4 ||
-      cmd->argc > 10 ||
+      cmd->argc > 11 ||
       !cmd->argv[0]) {
     sql_log(DEBUG_FUNC, "%s", "exiting \tpostgres cmd_defineconnection");
     return PR_ERROR_MSG(cmd, MOD_SQL_POSTGRES_VERSION, "badly formed request");
@@ -766,8 +768,13 @@ MODRET cmd_defineconnection(cmd_rec *cmd) {
   }
 
   /* Ignore the ssl_ca_dir parameter, for now. */
+
   if (cmd->argc >= 10) {
-    ssl_ciphers = cmd->argv[9];
+    /* ssl_ciphers are not supported for Postgres connect strings. */
+  }
+
+  if (cmd->argc >= 11) {
+    ssl_verify_identity = cmd->argv[10];
   }
 
   conn->host = pstrdup(conn_pool, host);
@@ -776,6 +783,7 @@ MODRET cmd_defineconnection(cmd_rec *cmd) {
   conn->ssl_cert_file = pstrdup(conn_pool, ssl_cert_file);
   conn->ssl_key_file = pstrdup(conn_pool, ssl_key_file);
   conn->ssl_ca_file = pstrdup(conn_pool, ssl_ca_file);
+  conn->ssl_verify_identity = pr_str_is_boolean(ssl_verify_identity);
 
   /* Set up the connect string the way postgres likes it */
   connect_string = pstrcat(cmd->tmp_pool, "host='", conn->host, "' port='",
@@ -786,12 +794,22 @@ MODRET cmd_defineconnection(cmd_rec *cmd) {
    * "require", when SSL parameters have been set?
    */
 
-  if (ssl_ciphers != NULL ||
-      ssl_cert_file != NULL ||
-      ssl_key_file != NULL ||
-      ssl_ca_file != NULL) {
-    connect_string = pstrcat(cmd->tmp_pool, connect_string,
-      " sslmode='prefer'", NULL);
+  if (conn->ssl_ca_file != NULL ||
+      conn->ssl_cert_file != NULL ||
+      conn->ssl_key_file != NULL) {
+
+    if (conn->ssl_ca_file == NULL) {
+      connect_string = pstrcat(cmd->tmp_pool, connect_string,
+        " sslmode='prefer'", NULL);
+
+    } else if (conn->ssl_verify_identity == FALSE) {
+      connect_string = pstrcat(cmd->tmp_pool, connect_string,
+        " sslmode='verify-ca'", NULL);
+
+    } else {
+      connect_string = pstrcat(cmd->tmp_pool, connect_string,
+        " sslmode='verify-full'", NULL);
+    }
   }
 
   if (conn->ssl_cert_file != NULL) {
