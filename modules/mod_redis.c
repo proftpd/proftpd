@@ -836,6 +836,7 @@ MODRET set_redisoptions(cmd_rec *cmd) {
 
 /* usage: RedisSentinel host[:port] ... [master name] \
  *          [ssl:true] [ssl-ca:/path] [ssl-cert:/path] [ssl-key:/path]
+ *          [ssl-verify-identity:true]
  */
 MODRET set_redissentinel(cmd_rec *cmd) {
   register unsigned int i;
@@ -843,7 +844,7 @@ MODRET set_redissentinel(cmd_rec *cmd) {
   array_header *sentinels;
   char *master_name = NULL, *ssl_cacert = NULL, *ssl_cert = NULL,
     *ssl_key = NULL;
-  int use_ssl = FALSE;
+  int use_ssl = FALSE, verify_identity = FALSE;
 
   CHECK_ARGS(cmd, 1);
   CHECK_CONF(cmd, CONF_ROOT|CONF_VIRTUAL|CONF_GLOBAL);
@@ -857,7 +858,8 @@ MODRET set_redissentinel(cmd_rec *cmd) {
     }
   }
 
-  c = add_config_param(cmd->argv[0], 6, NULL, NULL, NULL, NULL, NULL, NULL);
+  c = add_config_param(cmd->argv[0], 7, NULL, NULL, NULL, NULL, NULL, NULL,
+    NULL);
   sentinels = make_array(c->pool, 0, sizeof(pr_netaddr_t *));
 
   for (i = 1; i < cmd->argc; i++) {
@@ -948,6 +950,23 @@ MODRET set_redissentinel(cmd_rec *cmd) {
       continue;
     }
 
+    if (strncmp(cmd->argv[i], "ssl-verify-identity:", 20) == 0) {
+      const char *text;
+
+      text = cmd->argv[i];
+
+      /* Advance past the "ssl-verify-identity:" prefix. */
+      text += 20;
+
+      verify_identity = pr_str_is_boolean(text);
+      if (verify_identity < 0) {
+        CONF_ERROR(cmd, pstrcat(cmd->tmp_pool, "SSL verify identity '",
+          text, "': ", strerror(EINVAL), NULL));
+      }
+
+      continue;
+    }
+
     sentinel = pstrdup(cmd->tmp_pool, cmd->argv[i]);
     sentinel_len = strlen(sentinel);
 
@@ -996,12 +1015,15 @@ MODRET set_redissentinel(cmd_rec *cmd) {
   c->argv[3] = pstrdup(c->pool, ssl_cacert);
   c->argv[4] = pstrdup(c->pool, ssl_cert);
   c->argv[5] = pstrdup(c->pool, ssl_key);
+  c->argv[6] = palloc(c->pool, sizeof(int));
+  *((int *) c->argv[6]) = verify_identity;
 
   return PR_HANDLED(cmd);
 }
 
 /* usage: RedisServer host[:port] [username] [password] [db-index] \
  *          [ssl:true] [ssl-ca:/path] [ssl-cert:/path] [ssl-key:/path]
+ *          [ssl-verify-identity:true]
  */
 MODRET set_redisserver(cmd_rec *cmd) {
   register unsigned int i;
@@ -1010,6 +1032,7 @@ MODRET set_redisserver(cmd_rec *cmd) {
   const char *ssl_cacert = NULL, *ssl_cert = NULL, *ssl_key = NULL;
   size_t server_len;
   int ctx, opts_idx = 0, port = REDIS_SERVER_DEFAULT_PORT, use_ssl = FALSE;
+  int verify_identity = FALSE;
 
   CHECK_ARGS(cmd, 1);
   CHECK_CONF(cmd, CONF_ROOT|CONF_VIRTUAL|CONF_GLOBAL);
@@ -1111,9 +1134,11 @@ MODRET set_redisserver(cmd_rec *cmd) {
 
       use_ssl = pr_str_is_boolean(text);
       if (use_ssl < 0) {
+        /* TODO: Consider failing here, causing a parse-time failure. */
         pr_log_pri(PR_LOG_NOTICE, MOD_REDIS_VERSION
           ": %s: use SSL '%s': %s", (char *) cmd->argv[0], text,
           strerror(EINVAL));
+        use_ssl = FALSE;
       }
 
       continue;
@@ -1132,6 +1157,7 @@ MODRET set_redisserver(cmd_rec *cmd) {
         ssl_cacert = path;
 
       } else {
+        /* TODO: Consider failing here, causing a parse-time failure. */
         pr_log_pri(PR_LOG_NOTICE, MOD_REDIS_VERSION
           ": %s: SSL CA '%s': %s", (char *) cmd->argv[0], path,
           strerror(ENOENT));
@@ -1153,6 +1179,7 @@ MODRET set_redisserver(cmd_rec *cmd) {
         ssl_cert = path;
 
       } else {
+        /* TODO: Consider failing here, causing a parse-time failure. */
         pr_log_pri(PR_LOG_NOTICE, MOD_REDIS_VERSION
           ": %s: SSL certificate '%s': %s", (char *) cmd->argv[0], path,
           strerror(ENOENT));
@@ -1174,6 +1201,7 @@ MODRET set_redisserver(cmd_rec *cmd) {
         ssl_key = path;
 
       } else {
+        /* TODO: Consider failing here, causing a parse-time failure. */
         pr_log_pri(PR_LOG_NOTICE, MOD_REDIS_VERSION
           ": %s: SSL certificate key '%s': %s", (char *) cmd->argv[0], path,
           strerror(ENOENT));
@@ -1181,10 +1209,27 @@ MODRET set_redisserver(cmd_rec *cmd) {
 
       continue;
     }
+
+    if (strncmp(cmd->argv[i], "ssl-verify-identity:", 20) == 0) {
+      const char *text;
+
+      text = cmd->argv[i];
+
+      /* Advance past the "ssl-verify-identity:" prefix. */
+      text += 20;
+
+      verify_identity = pr_str_is_boolean(text);
+      if (verify_identity < 0) {
+        CONF_ERROR(cmd, pstrcat(cmd->tmp_pool, "SSL verify identity '",
+          text, "': ", strerror(EINVAL), NULL));
+      }
+
+      continue;
+    }
   }
 
-  c = add_config_param(cmd->argv[0], 9, NULL, NULL, NULL, NULL, NULL, NULL,
-    NULL, NULL, NULL);
+  c = add_config_param(cmd->argv[0], 10, NULL, NULL, NULL, NULL, NULL, NULL,
+    NULL, NULL, NULL, NULL);
   c->argv[0] = pstrdup(c->pool, server);
   c->argv[1] = palloc(c->pool, sizeof(int));
   *((int *) c->argv[1]) = port;
@@ -1196,6 +1241,8 @@ MODRET set_redisserver(cmd_rec *cmd) {
   c->argv[6] = pstrdup(c->pool, ssl_cacert);
   c->argv[7] = pstrdup(c->pool, ssl_cert);
   c->argv[8] = pstrdup(c->pool, ssl_key);
+  c->argv[9] = palloc(c->pool, sizeof(int));
+  *((int *) c->argv[9]) = verify_identity;
 
   ctx = (cmd->config && cmd->config->config_type != CONF_PARAM ?
     cmd->config->config_type : cmd->server->config_type ?
@@ -1206,7 +1253,8 @@ MODRET set_redisserver(cmd_rec *cmd) {
      * would let mod_redis talk to those servers for e.g. ftpdctl actions.
      */
     if (redis_set_server3(c->argv[0], port, 0UL, c->argv[2], c->argv[3],
-        c->argv[4], use_ssl, ssl_cacert, ssl_cert, ssl_key) < 0) {
+        c->argv[4], use_ssl, ssl_cacert, ssl_cert, ssl_key,
+        verify_identity) < 0) {
 #if defined(HAVE_HIREDIS_REDISINITIATESSL)
       CONF_ERROR(cmd, pstrcat(cmd->tmp_pool,
         "unable to configure RedisServer: ", strerror(errno), NULL));
@@ -1215,6 +1263,7 @@ MODRET set_redisserver(cmd_rec *cmd) {
           errno == ENOTSUP) {
         CONF_ERROR(cmd, pstrcat(cmd->tmp_pool,
           "unable to configure RedisServer to use SSL/TLS: hiredis library lacks SSL/TLS support", NULL));
+
       } else {
         CONF_ERROR(cmd, pstrcat(cmd->tmp_pool,
           "unable to configure RedisServer: ", strerror(errno), NULL));
@@ -1526,7 +1575,7 @@ static int redis_sess_init(void) {
   if (c != NULL) {
     array_header *sentinels;
     const char *master, *ssl_cacert, *ssl_cert, *ssl_key;
-    int use_ssl;
+    int use_ssl, verify_identity;
 
     sentinels = c->argv[0];
     master = c->argv[1];
@@ -1534,16 +1583,17 @@ static int redis_sess_init(void) {
     ssl_cacert = c->argv[3];
     ssl_cert = c->argv[4];
     ssl_key = c->argv[5];
+    verify_identity = *((int *) c->argv[6]);
 
     (void) redis_set_sentinels2(sentinels, master, use_ssl, ssl_cacert,
-      ssl_cert, ssl_key);
+      ssl_cert, ssl_key, verify_identity);
   }
 
   c = find_config(main_server->conf, CONF_PARAM, "RedisServer", FALSE);
   if (c != NULL) {
     const char *server, *username, *password, *db_idx, *ssl_cacert,
       *ssl_cert, *ssl_key;
-    int port, use_ssl;
+    int port, use_ssl, verify_identity;
 
     server = c->argv[0];
     port = *((int *) c->argv[1]);
@@ -1554,9 +1604,10 @@ static int redis_sess_init(void) {
     ssl_cacert = c->argv[6];
     ssl_cert = c->argv[7];
     ssl_key = c->argv[8];
+    verify_identity = *((int *) c->argv[9]);
 
     if (redis_set_server3(server, port, redis_opts, username, password,
-        db_idx, use_ssl, ssl_cacert, ssl_cert, ssl_key) < 0) {
+        db_idx, use_ssl, ssl_cacert, ssl_cert, ssl_key, verify_identity) < 0) {
       int xerrno = errno;
 
 #if defined(HAVE_HIREDIS_REDISINITIATESSL)

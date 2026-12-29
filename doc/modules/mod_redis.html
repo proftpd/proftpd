@@ -242,7 +242,7 @@ The currently implemented options are:
 <p>
 <hr>
 <h3><a name="RedisSentinel">RedisSentinel</a></h3>
-<strong>Syntax:</strong> RedisSentinel <em>host1 ... ["master" name] [ssl:true] [ssl-ca:&lt;path&gt;] [ssl-cert:&lt;path&gt;] [ssl-key:&lt;path&gt;]</em><br>
+<strong>Syntax:</strong> RedisSentinel <em>host1 ... ["master" name] [ssl:true] [ssl-ca:&lt;path&gt;] [ssl-cert:&lt;path&gt;] [ssl-key:&lt;path&gt;] [ssl-verify-identity:true]</em><br>
 <strong>Default:</strong> None<br>
 <strong>Context:</strong> server config, <code>&lt;VirtualHost&gt;</code>, <code>&lt;Global&gt;</code><br>
 <strong>Module:</strong> mod_redis<br>
@@ -286,7 +286,7 @@ when connecting to Redis Sentinel.  Most of the time, all that is needed for
 the SSL/TLS session is the CA (Certificate Authority) to use, for verifying the
 certificate presented by the Redis sentine.  Thus:
 <pre>
-  RedisSentinel ... ssl:true ssl-ca:/path/to/cacert.pem
+  RedisSentinel ... ssl:true ssl-verify-identity:true ssl-ca:/path/to/cacert.pem
 </pre>
 If your Redis sentinel is configured to require SSL/TLS mutual authentication
 (also called "client auth"), you may need the <code>ssl-cert:</code> and
@@ -301,7 +301,7 @@ If your Redis sentinel is configured to require SSL/TLS mutual authentication
 <p>
 <hr>
 <h3><a name="RedisServer">RedisServer</a></h3>
-<strong>Syntax:</strong> RedisServer <em>server [username] [password] [db-index][ssl:true] [ssl-ca:&lt;path&gt;] [ssl-cert:&lt;path&gt;] [ssl-key:&lt;path&gt;]</em><br>
+<strong>Syntax:</strong> RedisServer <em>server [username] [password] [db-index][ssl:true] [ssl-ca:&lt;path&gt;] [ssl-cert:&lt;path&gt;] [ssl-key:&lt;path&gt;] [ssl-verify-identity:true]</em><br>
 <strong>Default:</strong> None<br>
 <strong>Context:</strong> server config, <code>&lt;VirtualHost&gt;</code>, <code>&lt;Global&gt;</code><br>
 <strong>Module:</strong> mod_redis<br>
@@ -349,8 +349,13 @@ when connecting to Redis.  Most of the time, all that is needed for the SSL/TLS
 session is the CA (Certificate Authority) to use, for verifying the certificate
 presented by the Redis server.  Thus:
 <pre>
-  RedisServer ... ssl:true ssl-ca:/path/to/cacert.pem
+  RedisServer ... ssl:true ssl-verify-identity:true ssl-ca:/path/to/cacert.pem
 </pre>
+The <em>ssl-verify-identity</em> parameter tells mod_redis to perform more
+strict verification of the identity presented in the Redis server TLS
+certificate, <i>i.e.</i> that that name matches the DNS name (or IP address)
+contacted.
+
 If your Redis server is configured to require SSL/TLS mutual authentication
 (also called "client auth"), you may need the <code>ssl-cert:</code> and
 <code>ssl-key:</code> parameters as well:
