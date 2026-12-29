@@ -430,7 +430,7 @@ int pr_fs_copy_symlink(const char *src, const char *dst, int flags);
 int pr_fs_setcwd(const char *);
 const char *pr_fs_getcwd(void);
 const char *pr_fs_getvwd(void);
-int pr_fs_dircat(char *, int, const char *, const char *);
+int pr_fs_dircat(char *, size_t, const char *, const char *);
 int pr_fs_interpolate(const char *, char *, size_t);
 int pr_fs_resolve_partial(const char *, char *, size_t, int);
 int pr_fs_resolve_path(const char *, char *, size_t, int);
