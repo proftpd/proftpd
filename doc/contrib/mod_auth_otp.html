@@ -255,8 +255,9 @@ See the <a href="#Usage">usage</a> section for a more detailed example.
 <p>
 The <code>AuthOTPTableLock</code> directive sets the <em>path</em> for a
 synchronization lockfile which <code>mod_auth_otp</code> needs when updating
-the <code>AuthOTPTable</code> for <i>e.g.</i> counter-based codes.  Use of
-<code>AuthOTPTableLock</code> is recommended, but not required.
+the <code>AuthOTPTable</code> after a code has been used.  Use of
+<code>AuthOTPTableLock</code> is recommended, but not required.  <b>Without</b>
+this lock, simultaneous logins might be able to use the same code.
 
 <p>
 If <code>AuthOTPTableLock</code> is used, it is <b>strongly advised</b> that
@@ -304,15 +305,16 @@ To get the base32-encoded shared key using <code>google-authenticator</code>:
     AuthOTPAlgorithm totp
 
     AuthOTPTable sql:/get-user-totp/update-user-totp
+    AuthOTPTableLock /var/run/proftpd/otp.lock
   &lt;/IfModule&gt;
 
   &lt;IfModule mod_sql.c&gt;
     ...
 
-    # Notice that for time-based counters, we do <b>not</b> need to retrieve
-    # the auth_otp.counter column; the counter value is determined from the
-    # system clock.
-    SQLNamedQuery get-user-totp SELECT "secret FROM auth_otp WHERE user = \'%{0}\'"
+    # For time-based codes, the auth_otp.counter column is used to make sure that
+    # each code is accepted only once.  If the query does <b>not</b> retrieve this
+    # column, then a code can be used repeatedly, for up to 90 seconds.
+    SQLNamedQuery get-user-totp SELECT "secret, counter FROM auth_otp WHERE user = \'%{0}\'"
     SQLNamedQuery update-user-totp UPDATE "counter = %{1} WHERE user = \'%{0}\'" auth_otp
   &lt;/IfModule&gt;
 </pre>
@@ -327,6 +329,7 @@ To get the base32-encoded shared key using <code>google-authenticator</code>:
     AuthOTPAlgorithm hotp
 
     AuthOTPTable sql:/get-user-hotp/update-user-hotp
+    AuthOTPTableLock /var/run/proftpd/otp.lock
   &lt;/IfModule&gt;
 
   &lt;IfModule mod_sql.c&gt;
@@ -335,6 +338,12 @@ To get the base32-encoded shared key using <code>google-authenticator</code>:
     SQLNamedQuery update-user-hotp UPDATE "counter = %{1} WHERE user = \'%{0}\'" auth_otp
   &lt;/IfModule&gt;
 </pre>
+
+<p>
+<b>Note</b> that some clients open several connections, and log in with the same
+password each time, <i>e.g.</i> for simultaneous transfers.  Since each one-time
+password is accepted only once, such clients need to be configured to use a
+single connection.
 
 <p>
 <b>Secure/Paranoid Configurations</b><br>
