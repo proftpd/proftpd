@@ -3781,6 +3781,80 @@ START_TEST (fsio_custom_chroot_test) {
 }
 END_TEST
 
+static const char *fsio_lstat_link_path = "fsio-custom.lnk";
+static const char *fsio_lstat_abs_link_path = "/fsio-custom.lnk";
+static const char *fsio_lstat_target_path = "fsio-custom-target";
+static const char *fsio_lstat_abs_target_path = "/fsio-custom-target";
+static const char *fsio_lstat_looked_up_path = NULL;
+
+static int fsio_lstat_cb(pr_fs_t *fs, const char *path, struct stat *st) {
+  if (strcmp(path, fsio_lstat_link_path) == 0 ||
+      strcmp(path, fsio_lstat_abs_link_path) == 0) {
+    memset(st, 0, sizeof(struct stat));
+    st->st_mode = S_IFLNK|0777;
+    return 0;
+  }
+
+  if (fsio_lstat_looked_up_path == NULL) {
+    fsio_lstat_looked_up_path = pstrdup(p, path);
+  }
+
+  errno = ENOENT;
+  return -1;
+}
+
+static int fsio_readlink_cb(pr_fs_t *fs, const char *path, char *buf,
+    size_t bufsz) {
+  size_t target_len;
+
+  target_len = strlen(fsio_lstat_target_path);
+  if (bufsz < target_len) {
+    errno = ENAMETOOLONG;
+    return -1;
+  }
+
+  memcpy(buf, fsio_lstat_target_path, target_len);
+  return (int) target_len;
+}
+
+START_TEST (fsio_custom_lstat_symlink_test) {
+  pr_fs_t *fs;
+  int (*lstat_cb)(pr_fs_t *, const char *, struct stat *);
+  int (*readlink_cb)(pr_fs_t *, const char *, char *, size_t);
+  struct stat st;
+
+  (void) pr_fs_setcwd("/");
+  pr_fs_clear_cache();
+
+  fs = pr_get_fs("/", NULL);
+  ck_assert_msg(fs != NULL, "Failed to get root FS: %s", strerror(errno));
+
+  /* Report the relative path as a symlink whose target contains no path
+   * separators, and record the paths that are then looked up, to make sure
+   * that the target is resolved as "./<target>".
+   */
+  lstat_cb = fs->lstat;
+  readlink_cb = fs->readlink;
+  fs->lstat = fsio_lstat_cb;
+  fs->readlink = fsio_readlink_cb;
+  fsio_lstat_looked_up_path = NULL;
+
+  mark_point();
+  (void) pr_fsio_lstat(fsio_lstat_link_path, &st);
+
+  fs->lstat = lstat_cb;
+  fs->readlink = readlink_cb;
+  pr_fs_clear_cache();
+
+  ck_assert_msg(fsio_lstat_looked_up_path != NULL,
+    "Expected lookup of symlink target '%s', got none",
+    fsio_lstat_target_path);
+  ck_assert_msg(strcmp(fsio_lstat_looked_up_path,
+    fsio_lstat_abs_target_path) == 0, "Expected '%s', got '%s'",
+    fsio_lstat_abs_target_path, fsio_lstat_looked_up_path);
+}
+END_TEST
+
 START_TEST (fs_clean_path_test) {
   char res[PR_TUNABLE_PATH_MAX+1], *path, *expected;
 
@@ -5927,6 +6001,7 @@ Suite *tests_get_fsio_suite(void) {
 
   /* Custom FSIO tests */
   tcase_add_test(testcase, fsio_custom_chroot_test);
+  tcase_add_test(testcase, fsio_custom_lstat_symlink_test);
 
   /* Misc */
   tcase_add_test(testcase, fs_clean_path_test);
