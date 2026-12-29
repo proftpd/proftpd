@@ -42,6 +42,11 @@ my $TESTS = {
     test_class => [qw(bug forking mod_auth_otp mod_sql mod_sql_sqlite)],
   },
 
+  auth_otp_hotp_null_counter => {
+    order => ++$order,
+    test_class => [qw(bug forking mod_auth_otp mod_sql mod_sql_sqlite)],
+  },
+
   auth_otp_hotp_unconfigured_user => {
     order => ++$order,
     test_class => [qw(forking mod_auth_otp mod_sql mod_sql_sqlite)],
@@ -66,6 +71,11 @@ my $TESTS = {
   auth_otp_consecutive_totp_logins => {
     order => ++$order,
     test_class => [qw(forking mod_auth_otp mod_sql mod_sql_sqlite)],
+  },
+
+  auth_otp_totp_reused_code => {
+    order => ++$order,
+    test_class => [qw(bug forking mod_auth_otp mod_sql mod_sql_sqlite)],
   },
 
   auth_otp_totp_unconfigured_user => {
@@ -1015,6 +1025,142 @@ EOS
   test_cleanup($setup, $ex);
 }
 
+sub auth_otp_hotp_null_counter {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'auth_otp');
+
+  my $db_file = File::Spec->rel2abs("$tmpdir/proftpd.db");
+
+  # Build up sqlite3 command to create HOTP tables
+  my $db_script = File::Spec->rel2abs("$tmpdir/hotp.sql");
+
+  # mod_auth_otp wants this secret to be base32-encoded, for interoperability
+  # with Google Authenticator.
+  require MIME::Base32;
+  MIME::Base32->import('RFC') if $MIME::Base32::VERSION <= 1.02;
+
+  my $secret = 'Sup3rS3Cr3t';
+  my $base32_secret = MIME::Base32::encode($secret);
+  my $counter = 0;
+
+  if (open(my $fh, "> $db_script")) {
+    print $fh <<EOS;
+CREATE TABLE auth_otp (
+  user TEXT PRIMARY KEY,
+  secret TEXT,
+  counter INTEGER
+);
+INSERT INTO auth_otp (user, secret, counter) VALUES ('$setup->{user}', '$base32_secret', NULL);
+
+EOS
+
+    unless (close($fh)) {
+      die("Can't write $db_script: $!");
+    }
+
+  } else {
+    die("Can't open $db_script: $!");
+  }
+
+  my $cmd = "sqlite3 $db_file < $db_script";
+  build_db($cmd, $db_script, $db_file);
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'auth_otp:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_otp.c* mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_auth_otp.c' => {
+        AuthOTPEngine => 'on',
+        AuthOTPLog => $setup->{log_file},
+        AuthOTPAlgorithm => 'hotp',
+
+        # Assumes default table names, column names
+        AuthOTPTable => 'sql:/get-user-hotp/update-user-hotp',
+      },
+
+      'mod_sql.c' => [
+        'SQLEngine log',
+        'SQLBackend sqlite3',
+        "SQLConnectInfo $db_file",
+        "SQLLogFile $setup->{log_file}",
+
+        'SQLNamedQuery get-user-hotp SELECT "secret, counter FROM auth_otp WHERE user = \'%{0}\'"',
+        'SQLNamedQuery update-user-hotp UPDATE "counter = %{1} WHERE user = \'%{0}\'" auth_otp',
+      ],
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  require Authen::OATH;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      sleep(2);
+
+      my $oath = Authen::OATH->new();
+
+      # Calculate HOTP.  A NULL counter in the table is treated as zero.
+      my $hotp = $oath->hotp($secret, $counter);
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Generated HOTP $hotp for counter $counter\n";
+      }
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $hotp);
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
 sub auth_otp_hotp_unconfigured_user {
   my $self = shift;
   my $tmpdir = $self->{tmpdir};
@@ -1798,6 +1944,168 @@ EOS
       }
 
       $self->assert($ok, test_msg("Failed to login successfully using TOTP"));
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub auth_otp_totp_reused_code {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'auth_otp');
+
+  my $db_file = File::Spec->rel2abs("$tmpdir/proftpd.db");
+
+  # Build up sqlite3 command to create TOTP tables
+  my $db_script = File::Spec->rel2abs("$tmpdir/totp.sql");
+
+  # mod_auth_otp wants this secret to be base32-encoded, for interoperability
+  # with Google Authenticator.
+  require MIME::Base32;
+  MIME::Base32->import('RFC') if $MIME::Base32::VERSION <= 1.02;
+
+  my $secret = 'Sup3rS3Cr3t';
+  my $base32_secret = MIME::Base32::encode($secret);
+
+  if (open(my $fh, "> $db_script")) {
+    print $fh <<EOS;
+CREATE TABLE auth_otp (
+  user TEXT PRIMARY KEY,
+  secret TEXT,
+  counter INTEGER
+);
+INSERT INTO auth_otp (user, secret, counter) VALUES ('$setup->{user}', '$base32_secret', 0);
+
+EOS
+
+    unless (close($fh)) {
+      die("Can't write $db_script: $!");
+    }
+
+  } else {
+    die("Can't open $db_script: $!");
+  }
+
+  my $cmd = "sqlite3 $db_file < $db_script";
+  build_db($cmd, $db_script, $db_file);
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'auth_otp:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_otp.c* mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_auth_otp.c' => {
+        AuthOTPEngine => 'on',
+        AuthOTPLog => $setup->{log_file},
+        AuthOTPAlgorithm => 'totp',
+
+        # Assumes default table names, column names
+        AuthOTPTable => 'sql:/get-user-totp/update-user-totp',
+      },
+
+      'mod_sql.c' => [
+        'SQLEngine log',
+        'SQLBackend sqlite3',
+        "SQLConnectInfo $db_file",
+        "SQLLogFile $setup->{log_file}",
+
+        'SQLNamedQuery get-user-totp SELECT "secret, counter FROM auth_otp WHERE user = \'%{0}\'"',
+        'SQLNamedQuery update-user-totp UPDATE "counter = %{1} WHERE user = \'%{0}\'" auth_otp',
+      ],
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  require Authen::OATH;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      sleep(2);
+
+      my $oath = Authen::OATH->new();
+
+      # Calculate TOTP
+      my $now = time();
+      my $totp = $oath->totp($secret, $now);
+      if ($ENV{TEST_VERBOSE}) {
+        print STDERR "# Generated TOTP $totp for ", scalar(localtime($now)), "\n";
+      }
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $totp);
+      $client->quit();
+
+      # Now try using the same generated TOTP again
+      $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      eval { $client->login($setup->{user}, $totp) };
+      unless ($@) {
+        die("Login succeeded unexpectedly for reused TOTP code");
+      }
+      $client->quit();
+
+      # The code for the previous time step is older than the code we just used,
+      # so it should not be accepted, either.
+      $totp = $oath->totp($secret, $now - 30);
+
+      $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      eval { $client->login($setup->{user}, $totp) };
+      unless ($@) {
+        die("Login succeeded unexpectedly for TOTP code older than used code");
+      }
+      $client->quit();
+
+      # The code for the next time step has not been used yet.
+      $totp = $oath->totp($secret, $now + 30);
+
+      $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $totp);
+      $client->quit();
     };
     if ($@) {
       $ex = $@;
@@ -2688,7 +2996,7 @@ EOS
 
   eval {
     if (open(my $fh, "< $setup->{log_file}")) {
-      my $rlock_ok = 0;
+      my $wlock_ok = 0;
       my $unlock_ok = 0;
 
       while (my $line = <$fh>) {
@@ -2698,8 +3006,8 @@ EOS
           print STDERR "# $line\n";
         }
 
-        if ($line =~ /read\-lock of AuthOTPTableLock fd .*? successful/) {
-          $rlock_ok = 1;
+        if ($line =~ /write\-lock of AuthOTPTableLock fd .*? successful/) {
+          $wlock_ok = 1;
         }
 
         if ($line =~ /unlock of AuthOTPTableLock fd .*? successful/) {
@@ -2710,8 +3018,8 @@ EOS
 
       close($fh);
 
-      $self->assert($rlock_ok,
-        test_msg("Did not see expected read-lock trace message"));
+      $self->assert($wlock_ok,
+        test_msg("Did not see expected write-lock trace message"));
       $self->assert($unlock_ok,
         test_msg("Did not see expected unlock trace message"));
 
@@ -2866,7 +3174,7 @@ EOS
 
   eval {
     if (open(my $fh, "< $setup->{log_file}")) {
-      my $rlock_ok = 0;
+      my $wlock_ok = 0;
       my $unlock_ok = 0;
 
       while (my $line = <$fh>) {
@@ -2876,8 +3184,8 @@ EOS
           print STDERR "# $line\n";
         }
 
-        if ($line =~ /read\-lock of AuthOTPTableLock fd .*? successful/) {
-          $rlock_ok = 1;
+        if ($line =~ /write\-lock of AuthOTPTableLock fd .*? successful/) {
+          $wlock_ok = 1;
         }
 
         if ($line =~ /unlock of AuthOTPTableLock fd .*? successful/) {
@@ -2888,8 +3196,8 @@ EOS
 
       close($fh);
 
-      $self->assert($rlock_ok,
-        test_msg("Did not see expected read-lock trace message"));
+      $self->assert($wlock_ok,
+        test_msg("Did not see expected write-lock trace message"));
       $self->assert($unlock_ok,
         test_msg("Did not see expected unlock trace message"));
 
