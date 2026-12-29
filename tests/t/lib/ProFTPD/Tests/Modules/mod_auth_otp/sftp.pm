@@ -18,6 +18,9 @@ $| = 1;
 my $order = 0;
 
 my $TESTS = {
+  # NOTE: module load order matters for these tests.
+  # Use e.g. --with-modules=mod_sftp:mod_sql:mod_sql_sqlite:mod_auth_otp
+
   # HOTP tests
   auth_otp_sftp_hotp_login_ok_via_kbdint => {
     order => ++$order,
@@ -347,7 +350,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -506,7 +510,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -666,7 +671,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -827,7 +833,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -988,7 +995,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -1159,7 +1167,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -1318,7 +1327,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -1478,7 +1488,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -1639,7 +1650,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -1800,7 +1812,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -1968,7 +1981,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -2128,7 +2142,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -2287,7 +2302,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -2459,7 +2475,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -2624,7 +2641,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -2801,7 +2819,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -2983,7 +3002,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -3168,7 +3188,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {
@@ -3327,7 +3348,8 @@ EOS
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      sleep(2);
+      # Allow for server startup
+      sleep(1);
 
       my $ssh2 = Net::SSH2->new();
       unless ($ssh2->connect('127.0.0.1', $port)) {

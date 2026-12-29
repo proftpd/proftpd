@@ -255,8 +255,9 @@ See the <a href="#Usage">usage</a> section for a more detailed example.
 <p>
 The <code>AuthOTPTableLock</code> directive sets the <em>path</em> for a
 synchronization lockfile which <code>mod_auth_otp</code> needs when updating
-the <code>AuthOTPTable</code> for <i>e.g.</i> counter-based codes.  Use of
-<code>AuthOTPTableLock</code> is recommended, but not required.
+the <code>AuthOTPTable</code> after a code has been used.  Use of
+<code>AuthOTPTableLock</code> is recommended, but not required.  <b>Without</b>
+this lock, simultaneous logins might be able to use the same code.
 
 <p>
 If <code>AuthOTPTableLock</code> is used, it is <b>strongly advised</b> that
@@ -327,6 +328,7 @@ To get the base32-encoded shared key using <code>google-authenticator</code>:
     AuthOTPAlgorithm hotp
 
     AuthOTPTable sql:/get-user-hotp/update-user-hotp
+    AuthOTPTableLock /var/run/proftpd/otp.lock
   &lt;/IfModule&gt;
 
   &lt;IfModule mod_sql.c&gt;
@@ -335,6 +337,12 @@ To get the base32-encoded shared key using <code>google-authenticator</code>:
     SQLNamedQuery update-user-hotp UPDATE "counter = %{1} WHERE user = \'%{0}\'" auth_otp
   &lt;/IfModule&gt;
 </pre>
+
+<p>
+<b>Note</b> that some clients open several connections, and log in with the same
+password each time, <i>e.g.</i> for simultaneous transfers.  Since each one-time
+password is accepted only once, such clients need to be configured to use a
+single connection.
 
 <p>
 <b>Secure/Paranoid Configurations</b><br>
@@ -493,7 +501,7 @@ Then follow the usual steps:
 <p>
 <hr>
 <font size=2><b><i>
-&copy; Copyright 2015-2023 TJ Saunders<br>
+&copy; Copyright 2015-2026 TJ Saunders<br>
  All Rights Reserved<br>
 </i></b></font>
 <hr>

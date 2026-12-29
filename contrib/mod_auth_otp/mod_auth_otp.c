@@ -379,20 +379,35 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
       return 0;
   }
 
-  res = auth_otp_db_rlock(dbh);
+  /* Hold the lock from reading the counter until it has been updated
+   * (which means obtaining a write-lock).  Otherwise, simultaneous logins
+   * could use the same code.
+   */
+  res = auth_otp_db_wlock(dbh);
   if (res < 0) {
+    int xerrno = errno;
+
     (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
-      "failed to read-lock AuthOTPTable: %s", strerror(errno));
+      "failed to write-lock AuthOTPTable: %s", strerror(xerrno));
+
+    if (xerrno == EAGAIN ||
+        xerrno == EACCES) {
+      /* Other sessions are still using the lock. */
+      if (authoritative == TRUE) {
+        (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
+          "FAILED: unable to check OTP code for user '%s' due to table locking",
+          user);
+        auth_otp_auth_code = PR_AUTH_INFO_UNAVAIL;
+        return -1;
+      }
+
+      return 0;
+    }
   }
 
   res = auth_otp_db_get_user_info(p, dbh, user, &secret, &secret_len,
     counter_ptr, &have_counter);
   xerrno = errno;
-
-  if (auth_otp_db_unlock(dbh) < 0) {
-    (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
-      "failed to unlock AuthOTPTable: %s", strerror(errno));
-  }
 
   if (res < 0) {
     if (xerrno == ENOENT) {
@@ -427,9 +442,20 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
       if (!(auth_otp_opts & AUTH_OTP_OPT_OPTIONAL_TABLE_ENTRY)) {
         (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
           "FAILED: user '%s' does not have entry in OTP tables", user);
+
+        if (auth_otp_db_unlock(dbh) < 0) {
+          (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
+            "failed to unlock AuthOTPTable: %s", strerror(errno));
+        }
+
         auth_otp_auth_code = PR_AUTH_NOPWD;
         return -1;
       }
+    }
+
+    if (auth_otp_db_unlock(dbh) < 0) {
+      (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
+        "failed to unlock AuthOTPTable: %s", strerror(errno));
     }
 
     return 0;
@@ -449,6 +475,11 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
      */
     if (have_counter == TRUE) {
       update_otp_counter(p, user, counter + 1);
+    }
+
+    if (auth_otp_db_unlock(dbh) < 0) {
+      (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
+        "failed to unlock AuthOTPTable: %s", strerror(errno));
     }
 
     auth_otp_auth_code = PR_AUTH_OK;
@@ -508,6 +539,11 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
       update_otp_counter(p, user, counter + 1);
     }
 
+    if (auth_otp_db_unlock(dbh) < 0) {
+      (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
+        "failed to unlock AuthOTPTable: %s", strerror(errno));
+    }
+
     auth_otp_auth_code = PR_AUTH_OK;
     return 1;
   }
@@ -563,8 +599,18 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
       update_otp_counter(p, user, advanced_counter);
     }
 
+    if (auth_otp_db_unlock(dbh) < 0) {
+      (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
+        "failed to unlock AuthOTPTable: %s", strerror(errno));
+    }
+
     auth_otp_auth_code = PR_AUTH_OK;
     return 1;
+  }
+
+  if (auth_otp_db_unlock(dbh) < 0) {
+    (void) pr_log_writefile(auth_otp_logfd, MOD_AUTH_OTP_VERSION,
+      "failed to unlock AuthOTPTable: %s", strerror(errno));
   }
 
   pr_memscrub((char *) secret, secret_len);
