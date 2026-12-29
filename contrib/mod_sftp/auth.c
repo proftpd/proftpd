@@ -858,7 +858,7 @@ static int setup_env(pool *p, const char *user) {
     session.disable_id_switching = TRUE;
   }
 
-#ifdef HAVE_GETEUID
+#if defined(HAVE_GETEUID)
   if (getegid() != pw->pw_gid ||
       geteuid() != pw->pw_uid) {
     pr_log_pri(PR_LOG_WARNING,
@@ -866,7 +866,7 @@ static int setup_env(pool *p, const char *user) {
     reset_auth_state();
     return -1;
   }
-#endif
+#endif /* HAVE_GETEUID */
 
   if (pw->pw_dir == NULL ||
       strncmp(pw->pw_dir, "", 1) == 0) {
