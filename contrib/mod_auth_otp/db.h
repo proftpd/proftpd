@@ -47,12 +47,17 @@ int auth_otp_db_unlock(struct auth_otp_db *dbh);
 int auth_otp_db_have_user_info(pool *p, struct auth_otp_db *dbh,
   const char *user);
 
-/* Retrieve the user's base32-encoded secret, and current counter (for HOTP). */
+/* Retrieve the user's base32-encoded secret, and the lowest counter (for HOTP)
+ * or time step (for TOTP) whose code can still be used.
+ *
+ * If have_counter is NULL, it is an error if the table does not provide a
+ * counter.  Otherwise, have_counter indicates whether it did.
+ */
 int auth_otp_db_get_user_info(pool *p, struct auth_otp_db *dbh,
   const char *user, const unsigned char **secret, size_t *secret_len,
   unsigned long *counter, int *have_counter);
 
-/* Update the user's current counter (for HOTP). */
+/* Update the user's counter (for HOTP) or time step (for TOTP). */
 int auth_otp_db_update_counter(struct auth_otp_db *dbh, const char *user,
   unsigned long counter);
 

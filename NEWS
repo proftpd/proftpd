@@ -31,6 +31,7 @@
   RedisServer.
 - Issue 2655 - Support verifying the database SSL/TLS server identity via
   SQLConnectInfo, SQLNamedConnectInfo.
+- Issue 2659 - mod_auth_otp should not accept a TOTP code more than once.
 
 1.3.10rc7 - Released 16-Dec-2026
 --------------------------------
