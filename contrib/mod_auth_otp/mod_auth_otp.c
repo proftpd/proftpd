@@ -346,7 +346,7 @@ static int update_otp_counter(pool *p, const char *user,
 /* Sets the auth_otp_auth_code variable upon failure. */
 static int handle_user_otp(pool *p, const char *user, const char *user_otp,
     int authoritative) {
-  int res = 0, xerrno = 0;
+  int have_counter = FALSE, res = 0, xerrno = 0;
   const unsigned char *secret = NULL;
   size_t secret_len = 0;
   unsigned long counter = 0, *counter_ptr = NULL, next_counter = 0;
@@ -366,6 +366,7 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
     case AUTH_OTP_ALGO_TOTP_SHA256:
     case AUTH_OTP_ALGO_TOTP_SHA512: {
       counter = (unsigned long) time(NULL);
+      have_counter = TRUE;
       break;
     }
 
@@ -386,7 +387,7 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
   }
 
   res = auth_otp_db_get_user_info(p, dbh, user, &secret, &secret_len,
-    counter_ptr);
+    counter_ptr, &have_counter);
   xerrno = errno;
 
   if (auth_otp_db_unlock(dbh) < 0) {
@@ -447,7 +448,9 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
     /* XXX Update state with details about the expected OTP found,
      * e.g. for clock drift.
      */
-    update_otp_counter(p, user, counter + 1);
+    if (have_counter == TRUE) {
+      update_otp_counter(p, user, counter + 1);
+    }
 
     auth_otp_auth_code = PR_AUTH_OK;
     return 1;
@@ -502,7 +505,9 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
      * Note that here, the client is "behind".  Expected for TOTP, but not
      * for HOTP.  Hmm.
      */
-    update_otp_counter(p, user, counter + 1);
+    if (have_counter == TRUE) {
+      update_otp_counter(p, user, counter + 1);
+    }
 
     auth_otp_auth_code = PR_AUTH_OK;
     return 1;
@@ -555,7 +560,9 @@ static int handle_user_otp(pool *p, const char *user, const char *user_otp,
       advanced_counter = next_counter + 1;
     }
 
-    update_otp_counter(p, user, advanced_counter);
+    if (have_counter == TRUE) {
+      update_otp_counter(p, user, advanced_counter);
+    }
 
     auth_otp_auth_code = PR_AUTH_OK;
     return 1;

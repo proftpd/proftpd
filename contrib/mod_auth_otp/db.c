@@ -168,7 +168,7 @@ struct auth_otp_db *auth_otp_db_open(pool *p, const char *tabinfo) {
 
 int auth_otp_db_get_user_info(pool *p, struct auth_otp_db *dbh,
     const char *user, const unsigned char **secret, size_t *secret_len,
-    unsigned long *counter) {
+    unsigned long *counter, int *have_counter) {
   int res;
   pool *tmp_pool = NULL;
   cmdtable *sql_cmdtab = NULL;
@@ -259,7 +259,22 @@ int auth_otp_db_get_user_info(pool *p, struct auth_otp_db *dbh,
   pr_memscrub(values[0], *secret_len);
 
   if (counter != NULL) {
-    *counter = (unsigned long) atol(values[1]);
+    /* Note that the counter column could be NULL. */
+    *counter = 0;
+
+    if (sql_data->nelts > 1 &&
+        values[1] != NULL) {
+      *counter = (unsigned long) atol(values[1]);
+
+      if (have_counter != NULL) {
+        *have_counter = TRUE;
+      }
+
+    } else {
+      if (have_counter != NULL) {
+        *have_counter = FALSE;
+      }
+    }
   }
 
   destroy_pool(tmp_pool);
@@ -272,7 +287,8 @@ int auth_otp_db_have_user_info(pool *p, struct auth_otp_db *dbh,
   const unsigned char *secret = NULL;
   size_t secret_len = 0;
 
-  res = auth_otp_db_get_user_info(p, dbh, user, &secret, &secret_len, NULL);
+  res = auth_otp_db_get_user_info(p, dbh, user, &secret, &secret_len, NULL,
+    NULL);
   xerrno = errno;
 
   if (res == 0) {
