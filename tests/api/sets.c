@@ -446,6 +446,90 @@ START_TEST (set_copy_test) {
 }
 END_TEST
 
+
+START_TEST (set_insert_end_tail_test) {
+  int res;
+  xaset_t *set, *copy;
+  struct test_item *item1, *item2, *item3, *item4, *member;
+
+  /* Head-insert into an empty set, then append: order must be preserved. */
+  set = xaset_create(p, (XASET_COMPARE) item_cmp);
+  ck_assert_msg(set != NULL, "Failed to create set: %s", strerror(errno));
+
+  item1 = pcalloc(p, sizeof(struct test_item));
+  item1->num = 1;
+  item2 = pcalloc(p, sizeof(struct test_item));
+  item2->num = 2;
+  item3 = pcalloc(p, sizeof(struct test_item));
+  item3->num = 3;
+  item4 = pcalloc(p, sizeof(struct test_item));
+  item4->num = 4;
+
+  res = xaset_insert(set, (xasetmember_t *) item1);
+  ck_assert_msg(res == 0, "Failed to insert item to set: %s", strerror(errno));
+  ck_assert_msg(item1->prev == NULL, "Head item has non-null prev");
+
+  res = xaset_insert_end(set, (xasetmember_t *) item2);
+  ck_assert_msg(res == 0, "Failed to append item to set: %s", strerror(errno));
+  ck_assert_msg(item1->next == item2 && item2->prev == item1 &&
+    item2->next == NULL, "Append after head-insert broke list links");
+
+  /* Removing the tail, then appending, must not resurrect the removed item. */
+  res = xaset_remove(set, (xasetmember_t *) item2);
+  ck_assert_msg(res == 0, "Failed to remove item from set: %s",
+    strerror(errno));
+
+  res = xaset_insert_end(set, (xasetmember_t *) item3);
+  ck_assert_msg(res == 0, "Failed to append item to set: %s", strerror(errno));
+  ck_assert_msg(item1->next == item3 && item3->prev == item1 &&
+    item3->next == NULL, "Append after tail removal broke list links");
+
+  /* A sorted insert at the end becomes the new tail for appends. */
+  res = xaset_insert_sort(set, (xasetmember_t *) item4, FALSE);
+  ck_assert_msg(res == 0, "Failed to insert item to set: %s", strerror(errno));
+  ck_assert_msg(item3->next == item4 && item4->prev == item3,
+    "Sorted insert at end broke list links");
+
+  item2->num = 5;
+  res = xaset_insert_end(set, (xasetmember_t *) item2);
+  ck_assert_msg(res == 0, "Failed to append item to set: %s", strerror(errno));
+  ck_assert_msg(item4->next == item2 && item2->prev == item4 &&
+    item2->next == NULL, "Append after sorted insert broke list links");
+
+  /* Appending to a copy must not disturb the original set. */
+  copy = xaset_copy(p, set, sizeof(struct test_item), NULL);
+  ck_assert_msg(copy != NULL, "Failed to copy set: %s", strerror(errno));
+
+  member = pcalloc(p, sizeof(struct test_item));
+  member->num = 6;
+  res = xaset_insert_end(copy, (xasetmember_t *) member);
+  ck_assert_msg(res == 0, "Failed to append item to copy: %s",
+    strerror(errno));
+  ck_assert_msg(member->prev != NULL && member->prev->num == 5 &&
+    member->next == NULL, "Append to copied set broke list links");
+  ck_assert_msg(item2->next == NULL,
+    "Append to copied set modified the original set");
+
+  /* Removing the only item, then appending, starts a fresh list. */
+  set = xaset_create(p, NULL);
+  ck_assert_msg(set != NULL, "Failed to create set: %s", strerror(errno));
+
+  res = xaset_insert_end(set, (xasetmember_t *) item1);
+  ck_assert_msg(res == 0, "Failed to append item to set: %s", strerror(errno));
+
+  res = xaset_remove(set, (xasetmember_t *) item1);
+  ck_assert_msg(res == 0, "Failed to remove item from set: %s",
+    strerror(errno));
+  ck_assert_msg(set->xas_list == NULL, "Set not empty after removing only item");
+
+  res = xaset_insert_end(set, (xasetmember_t *) item2);
+  ck_assert_msg(res == 0, "Failed to append item to set: %s", strerror(errno));
+  ck_assert_msg(set->xas_list == (xasetmember_t *) item2 &&
+    item2->prev == NULL && item2->next == NULL,
+    "Append to emptied set broke list links");
+}
+END_TEST
+
 Suite *tests_get_sets_suite(void) {
   Suite *suite;
   TCase *testcase;
@@ -458,6 +542,7 @@ Suite *tests_get_sets_suite(void) {
   tcase_add_test(testcase, set_create_test);
   tcase_add_test(testcase, set_insert_test);
   tcase_add_test(testcase, set_insert_end_test);
+  tcase_add_test(testcase, set_insert_end_tail_test);
   tcase_add_test(testcase, set_insert_sort_test);
   tcase_add_test(testcase, set_remove_test);
   tcase_add_test(testcase, set_copy_test);
