@@ -41,6 +41,7 @@
 # include <openssl/bio.h>
 # include <openssl/err.h>
 # include <openssl/ssl.h>
+# include <openssl/x509v3.h>
 #endif /* PR_USE_REDIS_SSL */
 
 #if !defined(REDIS_CONNECT_RETRIES)
@@ -88,6 +89,7 @@ static const char *redis_db_idx = NULL;
 static const char *redis_ssl_cacert = NULL;
 static const char *redis_ssl_cert = NULL;
 static const char *redis_ssl_key = NULL;
+static int redis_ssl_verify_identity = FALSE;
 #endif /* PR_USE_REDIS_SSL */
 
 static pr_redis_t *sess_redis = NULL;
@@ -533,6 +535,45 @@ static void redis_ssl_info_cb(const SSL *ssl, int where, int ret) {
   errno = xerrno;
 }
 
+static int redis_ssl_ctx_set_verify_identity(SSL_CTX *ssl_ctx,
+    const char *identity) {
+# if OPENSSL_VERSION_NUMBER >= 0x10002000L && \
+     !defined(HAVE_LIBRESSL)
+  unsigned int verify_flags = X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT;
+  int verify_mode;
+  X509_VERIFY_PARAM *param;
+
+  verify_mode = SSL_CTX_get_verify_mode(ssl_ctx);
+  if (!(verify_mode & SSL_VERIFY_PEER)) {
+    return 0;
+  }
+
+  pr_trace_msg(trace_channel, 17, "verifying SSL identity '%s'", identity);
+  param = SSL_CTX_get0_param(ssl_ctx);
+
+  /* Reject partial-label wildcards (e.g. "f*.example.com"); a full-label
+   * "*.example.com" still matches.
+   */
+  verify_flags |= X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS;
+  X509_VERIFY_PARAM_set_hostflags(param, verify_flags);
+
+  /* Always check CNs. */
+  /* An IP address literal must be matched against IP SAN entries, which
+   * X509_VERIFY_PARAM_set1_host() does not do. set1_ip_asc() doubles as the
+   * IP literal detector: it fails on anything that does not parse as an
+   * IPv4/IPv6 address, in which case `name` is treated as a DNS name.
+   */
+  if (X509_VERIFY_PARAM_set1_ip_asc(param, identity) == 1) {
+    return 1;
+  }
+
+  return X509_VERIFY_PARAM_set1_host(param, identity, strlen(identity));
+# else
+  errno = ENOSYS;
+  return -1;
+# endif /* OpenSSL 1.0.2 and later */
+}
+
 static SSL_CTX *redis_ssl_ctx_init(void) {
   const SSL_METHOD *ssl_method;
   SSL_CTX *ssl_ctx;
@@ -566,6 +607,16 @@ static SSL_CTX *redis_ssl_ctx_init(void) {
 #endif /* OpenSSL 1.1.0 and later */
 
   SSL_CTX_set_verify(ssl_ctx, SSL_VERIFY_PEER, NULL);
+
+  if (redis_ssl_verify_identity == TRUE) {
+    res = redis_ssl_ctx_set_verify_identity(ssl_ctx, redis_server);
+    if (res < 0) {
+      pr_trace_msg(trace_channel, 3,
+        "error setting identity verification callback: %s", strerror(errno));
+      SSL_CTX_free(ssl_ctx);
+      return NULL;
+    }
+  }
 
   if (redis_ssl_cacert != NULL) {
     res = SSL_CTX_load_verify_locations(ssl_ctx, redis_ssl_cacert, NULL);
@@ -6566,7 +6617,7 @@ int pr_redis_sentinel_get_masters(pool *p, pr_redis_t *redis,
 int redis_set_server3(const char *server, int port, unsigned long flags,
     const char *username, const char *password, const char *db_idx,
     int use_ssl, const char *ssl_cacert, const char *ssl_cert,
-    const char *ssl_key) {
+    const char *ssl_key, int ssl_verify_identity) {
 
   if (server == NULL) {
     /* By using a port of -2 specifically, we can use this function to
@@ -6591,6 +6642,7 @@ int redis_set_server3(const char *server, int port, unsigned long flags,
   redis_ssl_cacert = ssl_cacert;
   redis_ssl_cert = ssl_cert;
   redis_ssl_key = ssl_key;
+  redis_ssl_verify_identity = ssl_verify_identity;
 #else
   if (use_ssl == TRUE) {
     pr_trace_msg(trace_channel, 1, "%s", "SSL/TLS requested for Redis "
@@ -6606,7 +6658,7 @@ int redis_set_server3(const char *server, int port, unsigned long flags,
 int redis_set_server2(const char *server, int port, unsigned long flags,
     const char *username, const char *password, const char *db_idx) {
   return redis_set_server3(server, port, flags, username, password, db_idx,
-    FALSE, NULL, NULL, NULL);
+    FALSE, NULL, NULL, NULL, FALSE);
 }
 
 int redis_set_server(const char *server, int port, unsigned long flags,
@@ -6616,7 +6668,7 @@ int redis_set_server(const char *server, int port, unsigned long flags,
 
 int redis_set_sentinels2(array_header *sentinels, const char *name,
     int use_ssl, const char *ssl_cacert, const char *ssl_cert,
-    const char *ssl_key) {
+    const char *ssl_key, int ssl_verify_identity) {
 
   if (sentinels != NULL &&
       sentinels->nelts == 0) {
@@ -6632,6 +6684,7 @@ int redis_set_sentinels2(array_header *sentinels, const char *name,
   redis_ssl_cacert = ssl_cacert;
   redis_ssl_cert = ssl_cert;
   redis_ssl_key = ssl_key;
+  redis_ssl_verify_identity = ssl_verify_identity;
 #else
   if (use_ssl == TRUE) {
     pr_trace_msg(trace_channel, 1, "%s", "SSL/TLS requested for Redis "
@@ -6645,7 +6698,7 @@ int redis_set_sentinels2(array_header *sentinels, const char *name,
 }
 
 int redis_set_sentinels(array_header *sentinels, const char *name) {
-  return redis_set_sentinels2(sentinels, name, FALSE, NULL, NULL, NULL);
+  return redis_set_sentinels2(sentinels, name, FALSE, NULL, NULL, NULL, FALSE);
 }
 
 int redis_set_timeouts(unsigned long connect_millis, unsigned long io_millis) {
@@ -7309,7 +7362,7 @@ int redis_set_server2(const char *server, int port, unsigned long flags,
 int redis_set_server3(const char *server, int port, unsigned long flags,
     const char *username, const char *password, const char *db_idx,
     int use_ssl, const char *ssl_cacert, const char *ssl_cert,
-    const char *ssl_key) {
+    const char *ssl_key, int ssl_verify_identity) {
   errno = ENOSYS;
   return -1;
 }
@@ -7320,7 +7373,8 @@ int redis_set_sentinels(array_header *sentinels, const char *name) {
 }
 
 int redis_set_sentinels2(array_header *sentinels, const char *name, int use_ssl,
-    const char *ssl_cacert, const char *ssl_cert, const char *ssl_key) {
+    const char *ssl_cacert, const char *ssl_cert, const char *ssl_key,
+    int ssl_verify_identity) {
   errno = ENOSYS;
   return -1;
 }
