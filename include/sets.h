@@ -41,6 +41,7 @@ struct XAset {
   xasetmember_t *xas_list;
   struct pool_rec *pool;
   XASET_COMPARE xas_compare;
+  xasetmember_t *xas_tail;
 };
 
 /* Prototypes */

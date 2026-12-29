@@ -48,6 +48,7 @@ xaset_t *xaset_create(pool *p, XASET_COMPARE cmpfunc) {
   }
 
   new_set->xas_list = NULL;
+  new_set->xas_tail = NULL;
   new_set->pool = p;
   new_set->xas_compare = cmpfunc;
 
@@ -65,10 +66,14 @@ int xaset_insert(xaset_t *set, xasetmember_t *member) {
     return -1;
   }
 
+  member->prev = NULL;
   member->next = set->xas_list;
 
   if (set->xas_list != NULL) {
     set->xas_list->prev = member;
+
+  } else {
+    set->xas_tail = member;
   }
 
   set->xas_list = member;
@@ -78,25 +83,24 @@ int xaset_insert(xaset_t *set, xasetmember_t *member) {
 /* Inserts a new member into an existing set at the end of the list.
  */
 int xaset_insert_end(xaset_t *set, xasetmember_t *member) {
-  xasetmember_t **tmp, *prev = NULL;
-
   if (set == NULL ||
       member == NULL) {
     errno = EINVAL;
     return -1;
   }
 
-  for (tmp = &set->xas_list; *tmp; prev = *tmp, tmp = &(*tmp)->next) {
-  }
-
-  *tmp = member;
-  member->prev = prev;
+  member->prev = set->xas_tail;
   member->next = NULL;
 
-  if (prev != NULL) {
-    prev->next = member;
+  if (set->xas_list == NULL) {
+    set->xas_list = member;
   }
 
+  if (set->xas_tail != NULL) {
+    set->xas_tail->next = member;
+  }
+
+  set->xas_tail = member;
   return 0;
 }
 
@@ -140,6 +144,10 @@ int xaset_insert_sort(xaset_t *set, xasetmember_t *member, int dups_allowed) {
   member->next = *setp;
   *setp = member;
 
+  if (member->next == NULL) {
+    set->xas_tail = member;
+  }
+
   return 0;
 }
 
@@ -177,6 +185,10 @@ int xaset_remove(xaset_t *set, xasetmember_t *member) {
 
   if (member->next != NULL) {
     member->next->prev = member->prev;
+  }
+
+  if (set->xas_tail == member) {
+    set->xas_tail = member->prev;
   }
 
   member->next = member->prev = NULL;
@@ -233,6 +245,7 @@ xaset_t *xaset_copy(pool *p, xaset_t *set, size_t msize, XASET_MCOPY copyfunc) {
     }
 
     *pos = n;
+    new_set->xas_tail = n;
   }
 
   return new_set;
