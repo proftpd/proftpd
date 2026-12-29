@@ -217,6 +217,7 @@ if (scalar(@ARGV) > 0) {
     t/config/ftpaccess/dele.t
     t/config/ftpaccess/display.t
     t/config/ftpaccess/empty.t
+    t/config/ftpaccess/maxtransfers.t
     t/config/ftpaccess/merging.t
     t/config/ftpaccess/retr.t
     t/config/ftpaccess/stor.t
