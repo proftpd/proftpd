@@ -109,11 +109,18 @@ void pr_throttle_init(cmd_rec *cmd) {
    * the target *and* has a higher precedence than any of the previously
    * found config_recs.
    */
-  while (c) {
-    char **cmdlist = (char **) c->argv[0];
+  while (c != NULL) {
+    char **cmdlist;
     int matched_cmd = FALSE;
 
     pr_signals_handle();
+
+    cmdlist = (char **) c->argv[0];
+    if (cmdlist == NULL) {
+      pr_trace_msg("xfer", 3, "%s",
+        "invalid command list found in TransferRate config, ignoring");
+      return;
+    }
 
     /* Does this TransferRate apply to the current command?  Note: this
      * could be made more efficient by using bitmasks rather than string
@@ -127,7 +134,7 @@ void pr_throttle_init(cmd_rec *cmd) {
     }
 
     /* No -- continue on to the next TransferRate. */
-    if (!matched_cmd) {
+    if (matched_cmd == FALSE) {
       c = find_config_next(c, c->next, CONF_PARAM, "TransferRate", FALSE);
       continue;
     }
@@ -192,7 +199,7 @@ void pr_throttle_init(cmd_rec *cmd) {
   }
 
   /* Print out a helpful debugging message. */
-  if (have_xfer_rate) {
+  if (have_xfer_rate == TRUE) {
     pr_log_debug(DEBUG3, "TransferRate (%.3Lf KB/s, %" PR_LU
         " bytes free) in effect%s", xfer_rate_kbps,
       (pr_off_t) xfer_rate_freebytes,
