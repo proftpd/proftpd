@@ -337,6 +337,21 @@ static void set_userauth_methods(void) {
   }
 }
 
+/* Ideally, we would register a cleanup to reset these.  But that might
+ * obliterate some validly-set pointers.  So we resort to doing it more
+ * directly, removing references to memory allocated out of the packet memory
+ * pool and mitigating any use-after-free scenarios.
+ */
+static void reset_auth_state(void) {
+  session.user = session.user_homedir = session.group = NULL;
+  session.gids = session.groups = NULL;
+  session.chroot_path = NULL;
+  session.login_uid = 0;
+  session.login_gid = 0;
+  session.wtmp_log = FALSE;
+  session.dir_config = NULL;
+}
+
 static int setup_env(pool *p, const char *user) {
   struct passwd *pw;
   config_rec *c;
@@ -360,6 +375,7 @@ static int setup_env(pool *p, const char *user) {
       strerror(xerrno));
     pr_event_generate("mod_auth.authentication-code", &auth_code);
 
+    reset_auth_state();
     errno = xerrno;
     return -1;
   }
@@ -375,6 +391,7 @@ static int setup_env(pool *p, const char *user) {
         (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
           "root login attempted, denied by RootLogin configuration");
         pr_log_auth(PR_LOG_NOTICE, "SECURITY VIOLATION: Root login attempted");
+        reset_auth_state();
         return -1;
       }
 
@@ -382,6 +399,7 @@ static int setup_env(pool *p, const char *user) {
       (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
         "root login attempted, denied by RootLogin configuration");
       pr_log_auth(PR_LOG_NOTICE, "SECURITY VIOLATION: Root login attempted");
+      reset_auth_state();
       return -1;
     }
   }
@@ -392,6 +410,7 @@ static int setup_env(pool *p, const char *user) {
       "authentication for user '%s' failed: Invalid shell", user);
     pr_log_auth(PR_LOG_NOTICE, "USER %s (Login failed): Invalid shell: '%s'",
       user, pw->pw_shell);
+    reset_auth_state();
     return -1;
   }
 
@@ -401,6 +420,7 @@ static int setup_env(pool *p, const char *user) {
       "authentication for user '%s' failed: User in " PR_FTPUSERS_PATH, user);
     pr_log_auth(PR_LOG_NOTICE, "USER %s (Login failed): User in "
       PR_FTPUSERS_PATH, pw->pw_name);
+    reset_auth_state();
     return -1;
   }
 
@@ -445,6 +465,7 @@ static int setup_env(pool *p, const char *user) {
   if (!login_acl) {
     pr_log_auth(PR_LOG_NOTICE, "USER %s (Login failed): Limit configuration "
       "denies login", user);
+    reset_auth_state();
     return -1;
   }
 
@@ -463,6 +484,7 @@ static int setup_env(pool *p, const char *user) {
   if (c != NULL) {
     if (*((unsigned char *) c->argv[0]) == TRUE) {
       if (create_home(p, session.cwd, user, pw->pw_uid, pw->pw_gid) < 0) {
+        reset_auth_state();
         return -1;
       }
     }
@@ -479,6 +501,7 @@ static int setup_env(pool *p, const char *user) {
   if (!login_acl) {
     pr_log_auth(PR_LOG_NOTICE, "USER %s: Limit configuration denies login",
       user);
+    reset_auth_state();
     return -1;
   }
 
@@ -574,6 +597,7 @@ static int setup_env(pool *p, const char *user) {
     if (pr_auth_chroot(default_root) < 0) {
       pr_log_pri(PR_LOG_WARNING, "unable to set DefaultRoot directory '%s'",
         default_root);
+      reset_auth_state();
       return -1;
     }
 
@@ -629,6 +653,7 @@ static int setup_env(pool *p, const char *user) {
       geteuid() != pw->pw_uid) {
     pr_log_pri(PR_LOG_WARNING,
       "process effective IDs do not match expected IDs");
+    reset_auth_state();
     return -1;
   }
 #endif
@@ -637,6 +662,7 @@ static int setup_env(pool *p, const char *user) {
       strncmp(pw->pw_dir, "", 1) == 0) {
     pr_log_pri(PR_LOG_WARNING, "Home directory for user '%s' is NULL/empty",
       session.user);
+    reset_auth_state();
     return -1;
   }
 
@@ -662,6 +688,8 @@ static int setup_env(pool *p, const char *user) {
 
         pr_log_pri(PR_LOG_NOTICE, "%s chdir(\"/\") failed: %s", session.user,
           strerror(xerrno));
+
+        reset_auth_state();
         errno = xerrno;
         return -1;
       }
@@ -675,6 +703,8 @@ static int setup_env(pool *p, const char *user) {
 
         pr_log_pri(PR_LOG_NOTICE, "%s chdir(\"%s\") failed: %s", session.user,
           session.cwd, strerror(xerrno));
+
+        reset_auth_state();
         errno = xerrno;
         return -1;
       }
@@ -682,6 +712,8 @@ static int setup_env(pool *p, const char *user) {
     } else {
       pr_log_pri(PR_LOG_NOTICE, "%s chdir(\"%s\") failed: %s", session.user,
         session.cwd, strerror(xerrno));
+
+      reset_auth_state();
       errno = xerrno;
       return -1;
     }
