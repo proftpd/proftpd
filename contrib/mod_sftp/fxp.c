@@ -9942,6 +9942,17 @@ static int fxp_handle_link(struct fxp_packet *fxp) {
     }
   }
 
+  /* A link is a new name, thus PathAllowFilter/PathDenyFilter apply to it, as
+   * they do for hardlink@openssh.com and SITE SYMLINK.
+   */
+  if (have_error == FALSE) {
+    if ((is_symlink == FALSE &&
+         fxp_path_pass_regex_filters(fxp->pool, "LINK", target_path) < 0) ||
+        fxp_path_pass_regex_filters(fxp->pool, "LINK", link_path) < 0) {
+      have_error = TRUE;
+    }
+  }
+
   if (have_error == TRUE) {
     status_code = SSH2_FX_PERMISSION_DENIED;
 
@@ -14934,6 +14945,14 @@ static int fxp_handle_symlink(struct fxp_packet *fxp) {
       "SYMLINK to '%s' blocked by <Limit> configuration", link_path);
 
     pr_cmd_set_name(cmd, cmd_name);
+    have_error = TRUE;
+  }
+
+  /* As for SITE SYMLINK, PathAllowFilter/PathDenyFilter apply to the name of
+   * the link.
+   */
+  if (have_error == FALSE &&
+      fxp_path_pass_regex_filters(fxp->pool, "SYMLINK", link_vpath) < 0) {
     have_error = TRUE;
   }
 
