@@ -29,6 +29,8 @@
   EPSV ALL sent.
 - Issue 2651 - Support verifying the Redis SSL/TLS server identity via
   RedisServer.
+- Issue 2655 - Support verifying the database SSL/TLS server identity via
+  SQLConnectInfo, SQLNamedConnectInfo.
 
 1.3.10rc7 - Released 16-Dec-2026
 --------------------------------

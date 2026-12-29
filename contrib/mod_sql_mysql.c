@@ -194,6 +194,7 @@ struct db_conn_struct {
   const char *ssl_ca_file;
   const char *ssl_ca_dir;
   const char *ssl_ciphers;
+  int ssl_verify_identity;
 
   MYSQL *mysql;
 };
@@ -579,6 +580,7 @@ MODRET cmd_open(cmd_rec *cmd) {
   /* Per the MySQL docs, the `mysql_ssl_set` function was deprecated in
    * MySQL 8.0.35, to be replaced by equivalent options for `mysql_options`.
    */
+
   if (conn->ssl_ca_file != NULL) {
     mysql_options(conn->mysql, MYSQL_OPT_SSL_CA, conn->ssl_ca_file);
   }
@@ -598,6 +600,28 @@ MODRET cmd_open(cmd_rec *cmd) {
   if (conn->ssl_key_file != NULL) {
     mysql_options(conn->mysql, MYSQL_OPT_SSL_KEY, conn->ssl_key_file);
   }
+
+# if !defined(MARIADB_VERSION_ID)
+  /* The MariaDB C Connector has its own versioning scheme; supporting this
+   * verification mode setting for this Connector thus is an improvement to be
+   * done in the future.
+   */
+  if (conn->ssl_ca_file != NULL ||
+      conn->ssl_ca_dir != NULL) {
+    unsigned int verify_mode = SSL_MODE_VERIFY_CA;
+
+    if (conn->ssl_verify_identity == TRUE) {
+      verify_mode = SSL_MODE_VERIFY_IDENTITY;
+    }
+
+    mysql_options(conn->mysql, MYSQL_OPT_SSL_MODE, &verify_mode);
+  }
+
+#  if MYSQL_VERSION_ID >= 80100
+  /* TLS SNI was implemented in MySQL 8.1.0. */
+  mysql_options(conn->mysql, MYSQL_OPT_TLS_SNI_SERVERNAME, conn->host);
+#  endif /* MySQL 8.1.0 or later */
+# endif /* MARIADB_VERSION_ID */
 
 #elif defined(HAVE_MYSQL_MYSQL_SSL_SET)
   /* Per the MySQL docs, this function always returns success.  Errors are
@@ -892,6 +916,7 @@ MODRET cmd_close(cmd_rec *cmd) {
  *  cmd->argv[7]: SSL CA file
  *  cmd->argv[8]: SSL CA directory
  *  cmd->argv[9]: SSL ciphers
+ *  cmd->argv[10]: SSL verify identity
  *
  * Returns:
  *  either a properly filled error modret_t if the connection could not
@@ -909,6 +934,7 @@ MODRET cmd_defineconnection(cmd_rec *cmd) {
   const char *db = NULL, *host = NULL, *port = NULL;
   const char *ssl_cert_file = NULL, *ssl_key_file = NULL, *ssl_ca_file = NULL;
   const char *ssl_ca_dir = NULL, *ssl_ciphers = NULL;
+  const char *ssl_verify_identity = NULL;
   conn_entry_t *entry = NULL;
   db_conn_t *conn = NULL;
 
@@ -917,7 +943,7 @@ MODRET cmd_defineconnection(cmd_rec *cmd) {
   sql_check_cmd(cmd, "cmd_defineconnection");
 
   if (cmd->argc < 4 ||
-      cmd->argc > 10 ||
+      cmd->argc > 11 ||
       !cmd->argv[0]) {
     sql_log(DEBUG_FUNC, "%s", "exiting \tmysql cmd_defineconnection");
     return PR_ERROR_MSG(cmd, MOD_SQL_MYSQL_VERSION, "badly formed request");
@@ -1022,6 +1048,13 @@ MODRET cmd_defineconnection(cmd_rec *cmd) {
     }
   }
 
+  if (cmd->argc >= 11) {
+    ssl_verify_identity = cmd->argv[10];
+    if (ssl_verify_identity != NULL) {
+      conn->ssl_verify_identity = pr_str_is_boolean(ssl_verify_identity);
+    }
+  }
+
   entry = sql_add_connection(conn_pool, name, (void *) conn);
   if (entry == NULL &&
       errno == EEXIST) {
@@ -1069,6 +1102,11 @@ MODRET cmd_defineconnection(cmd_rec *cmd) {
   sql_log(DEBUG_INFO, "  port: '%s'", conn->port);
   sql_log(DEBUG_INFO, "   ttl: '%d'", entry->ttl);
 
+#if MYSQL_VERSION_ID >= 80100
+  /* TLS SNI was implemented in MySQL 8.1.0. */
+  sql_log(DEBUG_INFO, "   ssl: SNI = '%s'", conn->host);
+#endif /* MySQL 8.1.0 or later */
+
   if (conn->ssl_cert_file != NULL) {
     sql_log(DEBUG_INFO, "   ssl: client cert = '%s'", conn->ssl_cert_file);
   }
@@ -1088,6 +1126,9 @@ MODRET cmd_defineconnection(cmd_rec *cmd) {
   if (conn->ssl_ciphers != NULL) {
     sql_log(DEBUG_INFO, "   ssl: ciphers = '%s'", conn->ssl_ciphers);
   }
+
+  sql_log(DEBUG_INFO, "   ssl: verify identity = %s",
+    conn->ssl_verify_identity ? "true" : "false");
 
   sql_log(DEBUG_FUNC, "%s", "exiting \tmysql cmd_defineconnection");
   return PR_HANDLED(cmd);

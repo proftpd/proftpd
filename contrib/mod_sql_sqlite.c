@@ -595,7 +595,7 @@ MODRET sql_sqlite_def_conn(cmd_rec *cmd) {
   sql_log(DEBUG_FUNC, "%s", "entering \tsqlite cmd_defineconnection");
 
   if (cmd->argc < 4 ||
-      cmd->argc > 10 ||
+      cmd->argc > 11 ||
       !cmd->argv[0]) {
     sql_log(DEBUG_FUNC, "%s", "exiting \tsqlite cmd_defineconnection");
     return PR_ERROR_MSG(cmd, MOD_SQL_SQLITE_VERSION, "badly formed request");

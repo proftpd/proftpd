@@ -334,7 +334,7 @@ Use &quot;mysql&quot; for the <code>mod_sql_mysql</code> module, and
 <p>
 <hr>
 <h3><a name="SQLConnectInfo">SQLConnectInfo</a></h3>
-<strong>Syntax:</strong> SQLConnectInfo <em>connection-info [username] [password] [policy] [ssl-ca:&lt;path&gt;] [ssl-cert:&lt;path&gt;] [ssl-key:&lt;path&gt;] [ssl-ciphers:&lt;list&gt;]</em><br>
+<strong>Syntax:</strong> SQLConnectInfo <em>connection-info [username] [password] [policy] [ssl-ca:&lt;path&gt;] [ssl-cert:&lt;path&gt;] [ssl-key:&lt;path&gt;] [ssl-ciphers:&lt;list&gt;] [ssl-verify-identity:true]</em><br>
 <strong>Default:</strong> None<br>
 <strong>Context:</strong> server config, <code>&lt;VirtualHost&gt;</code>, <code>&lt;Global&gt;</code><br>
 <strong>Module:</strong> mod_sql<br>
@@ -448,8 +448,13 @@ to open an SSL session with the database server.  Most of the time, all that
 is needed for the SSL session is the CA (Certificate Authority) to use, for
 verifying the certificate presented by the database server.  Thus:
 <pre>
-  SQLConnectInfo ... ssl-ca:/path/to/cacert.pem
+  SQLConnectInfo ... ssl-verify-identity:true ssl-ca:/path/to/cacert.pem
 </pre>
+The <em>ssl-verify-identity</em> parameter tells mod_sql to perform more strict
+verification of the identity presented in the SQL server TLS certificate,
+<i>i.e.</i> that that name matches the DNS name (or IP address) contacted.
+
+<p>
 If your database server is configured to require SSL/TLS mutual authentication
 (also called "client auth"), you may need the <code>ssl-cert:</code> and
 <code>ssl-key:</code> parameters as well:
@@ -495,7 +500,7 @@ Examples:
   # Use a username of 'admin' and a password of 'mypassword' when
   # connection.  A 30 second inactivity/idle timer is used.  In addition,
   # use SSL for the connection.
-  SQLConnectInfo ftpusers@foo.com:3000 admin mypassword 30 ssl-ca:/path/to/cacert.pem
+  SQLConnectInfo ftpusers@foo.com:3000 admin mypassword 30 ssl-ca:/path/to/cacert.pem ssl-verify-identity:true
 </pre>
 Backends may require different information in the <em>connection-info</em>
 field; check your backend module for more detailed information.
@@ -1010,7 +1015,7 @@ See also: <a href="#SQLDefaultUID"><code>SQLDefaultUID</code></a>
 <p>
 <hr>
 <h3><a name="SQLNamedConnectInfo">SQLNamedConnectInfo</a></h3>
-<strong>Syntax:</strong> SQLNamedConnectInfo <em>connection-name</em> <em>sql-backend</em> <em>connection-info [username] [password] [policy] [ssl-ca:&lt;path&gt;] [ssl-cert:&lt;path&gt;] [ssl-key:&lt;path&gt;] [ssl-ciphers:&lt;list&gt;]</em><br>
+<strong>Syntax:</strong> SQLNamedConnectInfo <em>connection-name</em> <em>sql-backend</em> <em>connection-info [username] [password] [policy] [ssl-ca:&lt;path&gt;] [ssl-cert:&lt;path&gt;] [ssl-key:&lt;path&gt;] [ssl-ciphers:&lt;list&gt;] [ssl-verify-identity:true]</em><br>
 <strong>Default:</strong> None<br>
 <strong>Context:</strong> server config, <code>&lt;VirtualHost&gt;</code>, <code>&lt;Global&gt;</code><br>
 <strong>Module:</strong> mod_sql<br>
