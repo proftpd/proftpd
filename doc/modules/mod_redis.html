@@ -294,6 +294,7 @@ If your Redis sentinel is configured to require SSL/TLS mutual authentication
 <pre>
   RedisSentinel ... ssl:true \
     ssl-ca:/path/to/cacert.pem \
+    ssl-verify-identity:true \
     ssl-cert:/path/to/client-cert.pem \
     ssl-key:/path/to/client-key.pem
 </pre>
@@ -356,12 +357,14 @@ strict verification of the identity presented in the Redis server TLS
 certificate, <i>i.e.</i> that that name matches the DNS name (or IP address)
 contacted.
 
+<p>
 If your Redis server is configured to require SSL/TLS mutual authentication
 (also called "client auth"), you may need the <code>ssl-cert:</code> and
 <code>ssl-key:</code> parameters as well:
 <pre>
   RedisServer ... ssl:true \
     ssl-ca:/path/to/cacert.pem \
+    ssl-verify-identity:true \
     ssl-cert:/path/to/client-cert.pem \
     ssl-key:/path/to/client-key.pem
 </pre>
