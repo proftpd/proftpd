@@ -160,7 +160,7 @@ Examples:
 <h3><a name="BanEngine">BanEngine</a></h3>
 <strong>Syntax:</strong> BanEngine <em>on|off</em><br>
 <strong>Default:</strong> off<br>
-<strong>Context:</strong> server config<br>
+<strong>Context:</strong> server config, <code>&lt;VirtualHost&gt;</code>, <code>&lt;Global&gt;</code><br>
 <strong>Module:</strong> mod_ban<br>
 <strong>Compatibility:</strong> 1.2.10rc1 and later
 
@@ -169,6 +169,10 @@ The <code>BanEngine</code> directive enables or disables the banning of
 sessions by <code>mod_ban</code>.  If it is set to <em>off</em> this module
 does no banning. Use this directive to disable the module instead of
 commenting out all <code>mod_ban</code> directives.
+
+<p>
+Virtual hosts which do not have their own <code>BanEngine</code> setting use
+that of the "server config" section.
 
 <p>
 <hr>

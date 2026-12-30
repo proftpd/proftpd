@@ -62,6 +62,21 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
+  ban_engine_vhost_only => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  ban_engine_global_only => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  ban_engine_named_vhost_only => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
   ban_unhandled_cmd => {
     order => ++$order,
     test_class => [qw(forking)],
@@ -1359,6 +1374,166 @@ EOC
   $self->assert_child_ok($pid);
 
   test_cleanup($setup, $ex);
+}
+
+# Checks that a client is banned from the given vhost, when "BanEngine on" is
+# only used for that vhost, or for all vhosts by using <Global>.
+sub ban_engine_vhost_banned {
+  my $self = shift;
+  my $server_engine = shift;
+  my $global_config = shift;
+  my $vhost_config = shift;
+  my $vhost_alias = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'ban');
+
+  my $ban_tab = File::Spec->rel2abs("$tmpdir/ban.tab");
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'event:10',
+
+    DefaultServer => 'off',
+
+    IfModules => {
+      'mod_ban.c' => {
+        BanLog => $setup->{log_file},
+        BanOnEvent => 'MaxLoginAttempts 1/00:01:00 00:01:00',
+        BanTable => $ban_tab,
+      },
+
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  if (defined($server_engine)) {
+    $config->{IfModules}->{'mod_ban.c'}->{BanEngine} = $server_engine;
+  }
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # A name-based vhost uses the same port.
+  my $vhost_port = $port;
+  my $server_alias = '';
+  if (defined($vhost_alias)) {
+    $server_alias = "ServerAlias $vhost_alias";
+
+  } else {
+    $vhost_port += 21;
+  }
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<Global>
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+  MaxLoginAttempts 1
+  $global_config
+</Global>
+
+<VirtualHost 127.0.0.1>
+  Port $vhost_port
+  $server_alias
+  $vhost_config
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $vhost_port);
+      if (defined($vhost_alias)) {
+        $client->host($vhost_alias);
+      }
+
+      eval { $client->login($setup->{user}, 'foo') };
+      unless ($@) {
+        die("Login succeeded unexpectedly");
+      }
+
+      # Now try again with the correct info; we should be banned.  Note that we
+      # have to create a separate connection for this.
+      eval {
+        $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $vhost_port, 0, 1);
+        if (defined($vhost_alias)) {
+          $client->host($vhost_alias);
+        }
+
+        $client->login($setup->{user}, $setup->{passwd});
+      };
+      unless ($@) {
+        die("Login succeeded unexpectedly despite ban");
+      }
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub ban_engine_vhost_only {
+  my $self = shift;
+
+  ban_engine_vhost_banned($self, undef, '', 'BanEngine on', undef);
+}
+
+sub ban_engine_global_only {
+  my $self = shift;
+
+  ban_engine_vhost_banned($self, undef, 'BanEngine on', '', undef);
+}
+
+sub ban_engine_named_vhost_only {
+  my $self = shift;
+
+  ban_engine_vhost_banned($self, 'off', '', 'BanEngine on', 'ftp.example.com');
 }
 
 sub ban_unhandled_cmd {
