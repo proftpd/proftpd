@@ -30,6 +30,16 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
+  login_limit_denygroup_explicit_and => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  login_limit_allowgroup_explicit_and => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
 };
 
 sub new {
@@ -355,6 +365,108 @@ EOC
   $self->assert_child_ok($pid);
 
   test_cleanup($setup, $ex);
+}
+
+# Logs in as each of the given users, against a <Limit LOGIN> section with the
+# given directives, and checks whether each login is allowed.
+sub login_limit_groups {
+  my $self = shift;
+  my $directives = shift;
+  my $expected = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  # The first user is a member of the "staff" group only, the second user is a
+  # member of both groups.
+  my $setup = test_setup($tmpdir, 'limit', 'alice', 'test', 'staff', 500, 500,
+    undef, 'alice,bob');
+  auth_user_write($setup->{auth_user_file}, 'bob', $setup->{passwd}, 501, 500,
+    $setup->{home_dir}, '/bin/bash');
+  auth_group_write($setup->{auth_group_file}, 'guests', 501, 'bob');
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+
+    Limit => {
+      LOGIN => $directives,
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      foreach my $user (sort(keys(%$expected))) {
+        my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+        eval { $client->login($user, $setup->{passwd}) };
+        my $allowed = $@ ? 0 : 1;
+        eval { $client->quit() };
+
+        $self->assert($allowed == $expected->{$user},
+          test_msg("Expected login result $expected->{$user} for user $user, got $allowed"));
+      }
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub login_limit_denygroup_explicit_and {
+  my $self = shift;
+
+  $self->login_limit_groups({ DenyGroup => 'AND staff,!guests' },
+    { alice => 0, bob => 1 });
+}
+
+sub login_limit_allowgroup_explicit_and {
+  my $self = shift;
+
+  $self->login_limit_groups({ AllowGroup => 'AND staff,guests', DenyAll => '' },
+    { alice => 0, bob => 1 });
 }
 
 1;

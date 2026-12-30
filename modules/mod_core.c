@@ -3142,7 +3142,7 @@ MODRET set_allowdenyusergroupclass(cmd_rec *cmd) {
     if (strcasecmp(cmd->argv[1], "AND") == 0) {
       eval_type = PR_EXPR_EVAL_AND;
       argc = cmd->argc-2;
-      argv = cmd->argv;
+      argv = cmd->argv+1;
 
     } else if (strcasecmp(cmd->argv[1], "OR") == 0) {
       eval_type = PR_EXPR_EVAL_OR;
