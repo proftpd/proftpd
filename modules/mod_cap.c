@@ -187,7 +187,7 @@ MODRET set_caprootrevoke(cmd_rec *cmd) {
 }
 
 MODRET set_caps(cmd_rec *cmd) {
-  unsigned int flags = 0;
+  unsigned int flags = CAP_DEFAULT_FLAGS;
   config_rec *c = NULL;
   register unsigned int i = 0;
 
@@ -196,9 +196,6 @@ MODRET set_caps(cmd_rec *cmd) {
   }
 
   CHECK_CONF(cmd, CONF_ROOT|CONF_VIRTUAL|CONF_GLOBAL);
-
-  /* CAP_CHOWN and CAP_SETUID are enabled by default. */
-  flags |= (CAP_USE_CHOWN|CAP_USE_SETUID);
 
   for (i = 1; i < cmd->argc; i++) {
     char *cap, *ptr;
@@ -213,8 +210,8 @@ MODRET set_caps(cmd_rec *cmd) {
     }
 
     if (strcasecmp(ptr, "CAP_CHOWN") == 0) {
-      if (*cap == '-') {
-        flags &= ~CAP_USE_CHOWN;
+      if (*cap == '+') {
+        flags |= CAP_USE_CHOWN;
       }
 
     } else if (strcasecmp(ptr, "CAP_DAC_OVERRIDE") == 0) {
