@@ -3303,6 +3303,22 @@ sub procfs_site_copy_rejected {
   my $tmpdir = $self->{tmpdir};
   my $setup = test_setup($tmpdir, 'procfs');
 
+  my $src_file = File::Spec->rel2abs("$setup->{home_dir}/src.txt");
+  if (open(my $fh, "> $src_file")) {
+    print $fh "test\n";
+    unless (close($fh)) {
+      die("Can't write $src_file: $!");
+    }
+
+  } else {
+    die("Can't open $src_file: $!");
+  }
+
+  my $dst_symlink = File::Spec->rel2abs("$setup->{home_dir}/dst.lnk");
+  unless (symlink('/proc/self/comm', $dst_symlink)) {
+    die("Can't symlink $dst_symlink: $!");
+  }
+
   my $config = {
     PidFile => $setup->{pid_file},
     ScoreboardFile => $setup->{scoreboard_file},
@@ -3366,6 +3382,23 @@ sub procfs_site_copy_rejected {
         test_msg("Expected response message '$expected', got '$resp_msg'"));
 
       eval { $client->site('COPY', 'from.txt', '/proc/to.txt') };
+      unless ($@) {
+        die("SITE COPY succeeded unexpectedly");
+      }
+
+      $resp_code = $client->response_code();
+      $resp_msg = $client->response_msg();
+
+      $expected = 550;
+      $self->assert($expected == $resp_code,
+        test_msg("Expected response code $expected, got $resp_code"));
+
+      $expected = 'No such file or directory';
+      $self->assert(qr/$expected/, $resp_msg,
+        test_msg("Expected response message '$expected', got '$resp_msg'"));
+
+      # The copy would be written to the target of this symlink.
+      eval { $client->site('COPY', 'src.txt', 'dst.lnk') };
       unless ($@) {
         die("SITE COPY succeeded unexpectedly");
       }

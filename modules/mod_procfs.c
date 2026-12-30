@@ -521,7 +521,7 @@ MODRET procfs_pre_site(cmd_rec *cmd) {
 
   } else if (strcasecmp(cmd->argv[1], "COPY") == 0 ||
              strcasecmp(cmd->argv[1], "SYMLINK") == 0) {
-    int flags = PROCFS_PATH_FL_NO_FOLLOW;
+    int flags = 0;
     char *from, *to;
     modret_t *mr;
 
@@ -538,8 +538,9 @@ MODRET procfs_pre_site(cmd_rec *cmd) {
       return mr;
     }
 
+    /* SITE COPY writes to the target of an existing symlink. */
     if (strcasecmp(cmd->argv[1], "SYMLINK") == 0) {
-      flags = 0;
+      flags = PROCFS_PATH_FL_NO_FOLLOW;
     }
 
     return handle_path(cmd, cmd_name, to, flags);
