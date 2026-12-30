@@ -60,6 +60,9 @@ static int procfs_engine = FALSE;
 static int procfs_logfd = -1;
 static pool *procfs_pool = NULL;
 
+/* For commands that act on a symlink itself, and not on its target. */
+#define PROCFS_PATH_FL_NO_FOLLOW	0x0001
+
 static const char *trace_channel = "procfs";
 
 struct procfs_mount {
@@ -172,9 +175,6 @@ static int get_procfs_mounts(pool *p) {
   return 0;
 }
 
-/* The command acts on a symlink itself, and not on its target. */
-#define PROCFS_PATH_FL_NO_FOLLOW	0x0001
-
 static int is_mount_path(const char *abs_path) {
   register unsigned int i;
   int res = FALSE;
@@ -255,9 +255,15 @@ static int is_blocked_path(pool *p, const char *path, int flags) {
   /* Some commands clean up a path (e.g. "..") before they resolve symlinks, and
    * others do both at once.  The results can differ, thus check all of them.
    */
-  if (is_blocked_abs_path(p, dir_canonical_path(p, path), name) == TRUE ||
-      is_blocked_abs_path(p, dir_realpath(p, path), name) == TRUE ||
-      is_blocked_abs_path(p, dir_best_path(p, path), name) == TRUE) {
+  if (is_blocked_abs_path(p, dir_canonical_path(p, path), name) == TRUE) {
+    return TRUE;
+  }
+
+  if (is_blocked_abs_path(p, dir_realpath(p, path), name) == TRUE) {
+    return TRUE;
+  }
+
+  if (is_blocked_abs_path(p, dir_best_path(p, path), name) == TRUE) {
     return TRUE;
   }
 
@@ -401,15 +407,22 @@ MODRET procfs_pre_list(cmd_rec *cmd) {
   const char *path;
   modret_t *mr;
 
+  if (procfs_engine == FALSE) {
+    return PR_DECLINED(cmd);
+  }
+
+  if (cmd->argc < 2) {
+    return PR_DECLINED(cmd);
+  }
+
   mr = procfs_pre_path(cmd);
-  if (MODRET_ISERROR(mr) ||
-      procfs_engine == FALSE ||
-      cmd->argc < 2) {
+  if (MODRET_ISERROR(mr)) {
     return mr;
   }
 
   path = cmd->arg;
   while (PR_ISSPACE(*path)) {
+    pr_signals_handle();
     path++;
   }
 
@@ -461,6 +474,10 @@ MODRET procfs_pre_site(cmd_rec *cmd) {
    *  SITE CPFR <path> (mod_copy)
    *  SITE CPTO <path> (mod_copy)
    *  SITE COPY <from> <to> (mod_copy)
+   *
+   * Note that we use a case-insensitive comparison here because, at this
+   * point in the dispatch cycle, these SITE commands have not been processed
+   * mod_site to uppercase them.
    */
 
   if (strcasecmp(cmd->argv[1], "CHGRP") == 0 ||
@@ -504,6 +521,7 @@ MODRET procfs_pre_site(cmd_rec *cmd) {
 
   } else if (strcasecmp(cmd->argv[1], "COPY") == 0 ||
              strcasecmp(cmd->argv[1], "SYMLINK") == 0) {
+    int flags = PROCFS_PATH_FL_NO_FOLLOW;
     char *from, *to;
     modret_t *mr;
 
@@ -520,8 +538,11 @@ MODRET procfs_pre_site(cmd_rec *cmd) {
       return mr;
     }
 
-    return handle_path(cmd, cmd_name, to,
-      strcasecmp(cmd->argv[1], "SYMLINK") == 0 ? PROCFS_PATH_FL_NO_FOLLOW : 0);
+    if (strcasecmp(cmd->argv[1], "SYMLINK") == 0) {
+      flags = 0;
+    }
+
+    return handle_path(cmd, cmd_name, to, flags);
 
   } else {
     pr_trace_msg(trace_channel, 7,
