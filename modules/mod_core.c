@@ -6132,6 +6132,30 @@ MODRET core_size(cmd_rec *cmd) {
   return PR_HANDLED(cmd);
 }
 
+/* Check the <Limit> policies for a command which acts on a symlink itself,
+ * rather than on the file it points to.  Thus any symlinks in the directory
+ * part of the given canonical path are resolved, as dir_check_canon() does,
+ * but the last component is not.
+ */
+static int core_check_nofollow_path(cmd_rec *cmd, const char *path) {
+  const char *name;
+  char *dir;
+
+  name = strrchr(path, '/');
+  if (name == NULL ||
+      name == path) {
+    return dir_check(cmd->tmp_pool, cmd, cmd->group, path, NULL);
+  }
+
+  dir = pstrndup(cmd->tmp_pool, path, name - path);
+  dir = dir_best_path(cmd->tmp_pool, dir);
+  if (dir != NULL) {
+    path = pdircat(cmd->tmp_pool, dir, name + 1, NULL);
+  }
+
+  return dir_check(cmd->tmp_pool, cmd, cmd->group, path, NULL);
+}
+
 MODRET core_dele(cmd_rec *cmd) {
   int res;
   char *decoded_path, *path, *fullpath;
@@ -6193,7 +6217,7 @@ MODRET core_dele(cmd_rec *cmd) {
     return PR_ERROR(cmd);
   }
 
-  if (!dir_check(cmd->tmp_pool, cmd, cmd->group, path, NULL)) {
+  if (!core_check_nofollow_path(cmd, path)) {
     int xerrno = errno;
 
     pr_log_debug(DEBUG7, "deleting '%s' denied by <Limit> configuration", path);
@@ -6658,7 +6682,7 @@ MODRET core_rnfr(cmd_rec *cmd) {
   }
 
   if (path == NULL ||
-      !dir_check(cmd->tmp_pool, cmd, cmd->group, path, NULL) ||
+      !core_check_nofollow_path(cmd, path) ||
       !exists2(cmd->tmp_pool, path)) {
     int xerrno = errno;
 
