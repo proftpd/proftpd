@@ -824,7 +824,7 @@ MODRET copy_cpfr(cmd_rec *cmd) {
 
   cmd_name = cmd->argv[0];
   pr_cmd_set_name(cmd, "SITE_CPFR");
-  if (!dir_check(cmd->tmp_pool, cmd, G_READ, path, NULL)) {
+  if (!dir_check_canon(cmd->tmp_pool, cmd, G_READ, path, NULL)) {
     int xerrno = EPERM;
 
     pr_cmd_set_name(cmd, cmd_name);
