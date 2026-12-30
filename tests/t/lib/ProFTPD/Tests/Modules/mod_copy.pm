@@ -121,6 +121,11 @@ my $TESTS = {
     test_class => [qw(forking)],
   },
 
+  copy_config_pathdenyfilter_dir => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
   copy_quotatab_file_dst_enoent => {
     order => ++$order,
     test_class => [qw(forking mod_quotatab_sql mod_sql_sqlite)],
@@ -2842,6 +2847,147 @@ sub copy_config_pathdenyfilter {
   }
 
   unlink($log_file);
+}
+
+sub copy_config_pathdenyfilter_dir {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'copy');
+
+  # Each source directory contains one name that is not allowed below dst.d.
+  my $src_file_dir = File::Spec->rel2abs("$setup->{home_dir}/file.d");
+  my $src_subdir_dir = File::Spec->rel2abs("$setup->{home_dir}/subdir.d");
+  my $src_symlink_dir = File::Spec->rel2abs("$setup->{home_dir}/symlink.d");
+  my $src_allowed_dir = File::Spec->rel2abs("$setup->{home_dir}/allowed.d");
+  my $dst_dir = File::Spec->rel2abs("$setup->{home_dir}/dst.d");
+  mkpath([$src_file_dir, "$src_subdir_dir/test.php", $src_symlink_dir,
+    $src_allowed_dir, $dst_dir]);
+
+  foreach my $src_file ("$src_file_dir/test.php", "$src_allowed_dir/test.txt") {
+    if (open(my $fh, "> $src_file")) {
+      print $fh "Hello, World!\n";
+      unless (close($fh)) {
+        die("Can't write $src_file: $!");
+      }
+
+    } else {
+      die("Can't open $src_file: $!");
+    }
+  }
+
+  unless (symlink('../allowed.d/test.txt', "$src_symlink_dir/test.php")) {
+    die("Can't symlink $src_symlink_dir/test.php: $!");
+  }
+
+  if ($< == 0) {
+    unless (chown($setup->{uid}, $setup->{gid}, $src_file_dir, $src_subdir_dir,
+        $src_symlink_dir, $src_allowed_dir, $dst_dir)) {
+      die("Can't set owner to $setup->{uid}/$setup->{gid}: $!");
+    }
+  }
+
+  # Make sure that the <Directory> path matches, e.g. on Mac.
+  my $filtered_dir = $dst_dir;
+  if ($^O eq 'darwin') {
+    $filtered_dir = '/private' . $filtered_dir;
+  }
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    Directory => {
+      $filtered_dir => {
+        PathDenyFilter => '\.php$',
+      },
+    },
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      foreach my $src ('file.d', 'subdir.d', 'symlink.d') {
+        eval { $client->site('COPY', $src, "dst.d/$src") };
+        unless ($@) {
+          die("SITE COPY $src succeeded unexpectedly");
+        }
+
+        my $resp_code = $client->response_code();
+        my $resp_msg = $client->response_msg();
+
+        my $expected = 550;
+        $self->assert($expected == $resp_code,
+          test_msg("Expected response code $expected, got $resp_code"));
+
+        $expected = "COPY: Operation not permitted";
+        $self->assert($expected eq $resp_msg,
+          test_msg("Expected response message '$expected', got '$resp_msg'"));
+
+        if (-e "$dst_dir/$src/test.php" ||
+            -l "$dst_dir/$src/test.php") {
+          die("$dst_dir/$src/test.php exists unexpectedly");
+        }
+      }
+
+      # Names which are allowed can still be copied.
+      $client->site('COPY', 'allowed.d', 'dst.d/allowed.d');
+      unless (-f "$dst_dir/allowed.d/test.txt") {
+        die("$dst_dir/allowed.d/test.txt does not exist as expected");
+      }
+
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup->{log_file}, $ex);
 }
 
 sub copy_quotatab_file_dst_enoent {

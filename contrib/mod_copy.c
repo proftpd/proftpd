@@ -173,6 +173,32 @@ static int create_path(pool *p, const char *path) {
   return 0;
 }
 
+static int check_filters(pool *p, const char *path) {
+  int res;
+  xaset_t *set;
+
+  set = get_dir_ctxt(p, (char *) path);
+  res = pr_filter_allow_path(set, path);
+  switch (res) {
+    case 0:
+      break;
+
+    case PR_FILTER_ERR_FAILS_ALLOW_FILTER:
+      pr_log_pri(PR_LOG_NOTICE, MOD_COPY_VERSION
+        ": path '%s' denied by PathAllowFilter", path);
+      errno = EPERM;
+      return -1;
+
+    case PR_FILTER_ERR_FAILS_DENY_FILTER:
+      pr_log_pri(PR_LOG_NOTICE, MOD_COPY_VERSION
+        ": path '%s' denied by PathDenyFilter", path);
+      errno = EPERM;
+      return -1;
+  }
+
+  return 0;
+}
+
 static int copy_file(pool *p, const char *src_path, const char *dst_path,
     int flags) {
   cmd_rec *cmd;
@@ -283,6 +309,11 @@ static int copy_dir(pool *p, const char *src_dir, const char *dst_dir,
 
     /* Is this path to a directory? */
     if (S_ISDIR(st.st_mode)) {
+      if (check_filters(iter_pool, dst_path) < 0) {
+        res = -1;
+        break;
+      }
+
       if (create_path(iter_pool, dst_path) < 0) {
         res = -1;
         break;
@@ -297,6 +328,11 @@ static int copy_dir(pool *p, const char *src_dir, const char *dst_dir,
     /* Is this path to a regular file? */
     } else if (S_ISREG(st.st_mode)) {
       struct stat dst_st;
+
+      if (check_filters(iter_pool, dst_path) < 0) {
+        res = -1;
+        break;
+      }
 
       /* Honor AllowOverwrite for existing destination files, as copy_paths()
        * does for a single file.
@@ -389,6 +425,11 @@ static int copy_dir(pool *p, const char *src_dir, const char *dst_dir,
 
     /* Is this path a symlink? */
     } else if (S_ISLNK(st.st_mode)) {
+      if (check_filters(iter_pool, dst_path) < 0) {
+        res = -1;
+        break;
+      }
+
       if (copy_symlink(iter_pool, src_path, dst_path, flags) < 0) {
         res = -1;
         break;
@@ -414,25 +455,9 @@ static int copy_dir(pool *p, const char *src_dir, const char *dst_dir,
 static int copy_paths(pool *p, const char *from, const char *to) {
   struct stat from_st, to_st;
   int res, flags = 0;
-  xaset_t *set;
 
-  set = get_dir_ctxt(p, (char *) to);
-  res = pr_filter_allow_path(set, to);
-  switch (res) {
-    case 0:
-      break;
-
-    case PR_FILTER_ERR_FAILS_ALLOW_FILTER:
-      pr_log_pri(PR_LOG_NOTICE, MOD_COPY_VERSION
-        ": path '%s' denied by PathAllowFilter", to);
-      errno = EPERM;
-      return -1;
-
-    case PR_FILTER_ERR_FAILS_DENY_FILTER:
-      pr_log_pri(PR_LOG_NOTICE, MOD_COPY_VERSION
-        ": path '%s' denied by PathDenyFilter", to);
-      errno = EPERM;
-      return -1;
+  if (check_filters(p, to) < 0) {
+    return -1;
   }
 
   /* Check whether from is a file, a directory, a symlink, or something
