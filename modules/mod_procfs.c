@@ -212,9 +212,20 @@ static int is_mount_path(const char *abs_path) {
   return res;
 }
 
+static int is_blocked_abs_path(pool *p, char *abs_path, const char *name) {
+  if (abs_path == NULL) {
+    return FALSE;
+  }
+
+  if (name != NULL) {
+    abs_path = pdircat(p, abs_path, name, NULL);
+  }
+
+  return is_mount_path(abs_path);
+}
+
 static int is_blocked_path(pool *p, const char *path, int flags) {
-  register unsigned int i;
-  char *name = NULL, *paths[3];
+  char *name = NULL;
 
   if (flags & PROCFS_PATH_FL_NO_FOLLOW) {
     char *dir, *ptr;
@@ -244,25 +255,10 @@ static int is_blocked_path(pool *p, const char *path, int flags) {
   /* Some commands clean up a path (e.g. "..") before they resolve symlinks, and
    * others do both at once.  The results can differ, thus check all of them.
    */
-  paths[0] = dir_canonical_path(p, path);
-  paths[1] = dir_realpath(p, path);
-  paths[2] = dir_best_path(p, path);
-
-  for (i = 0; i < 3; i++) {
-    char *abs_path;
-
-    abs_path = paths[i];
-    if (abs_path == NULL) {
-      continue;
-    }
-
-    if (name != NULL) {
-      abs_path = pdircat(p, abs_path, name, NULL);
-    }
-
-    if (is_mount_path(abs_path) == TRUE) {
-      return TRUE;
-    }
+  if (is_blocked_abs_path(p, dir_canonical_path(p, path), name) == TRUE ||
+      is_blocked_abs_path(p, dir_realpath(p, path), name) == TRUE ||
+      is_blocked_abs_path(p, dir_best_path(p, path), name) == TRUE) {
+    return TRUE;
   }
 
   return FALSE;
