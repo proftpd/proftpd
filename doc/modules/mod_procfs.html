@@ -121,7 +121,9 @@ your existing server:
 The <code>mod_procfs</code> module works by using the ProFTPD command dispatch
 system to intercept all commands/requests that use paths; if the paths
 being used reference the <code>/proc</code> or <code>/sys</code> filesystems,
-those commands will fail with a "No such file or directory" error.
+those commands will fail with a "No such file or directory" error.  The
+paths are resolved first; thus a path such as <code>/tmp/../proc</code>, or one
+which leads to <code>/proc</code> via a symlink, is handled in the same way.
 
 <p>
 Example configuration:

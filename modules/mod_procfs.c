@@ -172,14 +172,15 @@ static int get_procfs_mounts(pool *p) {
   return 0;
 }
 
-static int is_blocked_path(pool *p, const char *path) {
+/* The command acts on a symlink itself, and not on its target. */
+#define PROCFS_PATH_FL_NO_FOLLOW	0x0001
+
+static int is_mount_path(const char *abs_path) {
   register unsigned int i;
   int res = FALSE;
-  char *abs_path;
   size_t abs_pathlen;
   struct procfs_mount **mounts;
 
-  abs_path = dir_abs_path(p, path, FALSE);
   abs_pathlen = strlen(abs_path);
 
   mounts = procfs_mounts->elts;
@@ -209,6 +210,62 @@ static int is_blocked_path(pool *p, const char *path) {
   }
 
   return res;
+}
+
+static int is_blocked_path(pool *p, const char *path, int flags) {
+  register unsigned int i;
+  char *name = NULL, *paths[3];
+
+  if (flags & PROCFS_PATH_FL_NO_FOLLOW) {
+    char *dir, *ptr;
+    size_t dir_len;
+
+    /* Resolve only the directory which contains the symlink. */
+    dir = pstrdup(p, path);
+    dir_len = strlen(dir);
+
+    while (dir_len > 1 &&
+           dir[dir_len-1] == '/') {
+      dir[--dir_len] = '\0';
+    }
+
+    ptr = strrchr(dir, '/');
+    if (ptr == NULL) {
+      name = dir;
+      path = ".";
+
+    } else {
+      name = pstrdup(p, ptr + 1);
+      ptr[1] = '\0';
+      path = dir;
+    }
+  }
+
+  /* Some commands clean up a path (e.g. "..") before they resolve symlinks, and
+   * others do both at once.  The results can differ, thus check all of them.
+   */
+  paths[0] = dir_canonical_path(p, path);
+  paths[1] = dir_realpath(p, path);
+  paths[2] = dir_best_path(p, path);
+
+  for (i = 0; i < 3; i++) {
+    char *abs_path;
+
+    abs_path = paths[i];
+    if (abs_path == NULL) {
+      continue;
+    }
+
+    if (name != NULL) {
+      abs_path = pdircat(p, abs_path, name, NULL);
+    }
+
+    if (is_mount_path(abs_path) == TRUE) {
+      return TRUE;
+    }
+  }
+
+  return FALSE;
 }
 
 /* Configuration handlers
@@ -260,10 +317,10 @@ static const char *get_cmd_resp_code(cmd_rec *cmd) {
 }
 
 static modret_t *handle_path(cmd_rec *cmd, const char *cmd_name,
-    const char *path) {
+    const char *path, int flags) {
   pr_trace_msg(trace_channel, 19, "checking path '%s' for %s", path, cmd_name);
 
-  if (is_blocked_path(cmd->tmp_pool, path) == TRUE) {
+  if (is_blocked_path(cmd->tmp_pool, path, flags) == TRUE) {
     const char *proto, *resp_code;
 
     proto = pr_session_get_protocol(0);
@@ -310,7 +367,7 @@ MODRET procfs_pre_mfmt(cmd_rec *cmd) {
   }
 
   path = ptr + 1;
-  return handle_path(cmd, cmd->argv[0], path);
+  return handle_path(cmd, cmd->argv[0], path, 0);
 }
 
 MODRET procfs_pre_path(cmd_rec *cmd) {
@@ -327,7 +384,61 @@ MODRET procfs_pre_path(cmd_rec *cmd) {
   /* TODO: Add similar decoding, handling of spaces as done by mod_core. */
 
   path = cmd->arg;
-  return handle_path(cmd, cmd->argv[0], path);
+  return handle_path(cmd, cmd->argv[0], path, 0);
+}
+
+/* For commands which act on a symlink itself. */
+MODRET procfs_pre_link(cmd_rec *cmd) {
+  if (procfs_engine == FALSE) {
+    return PR_DECLINED(cmd);
+  }
+
+  if (cmd->argc < 2) {
+    return PR_DECLINED(cmd);
+  }
+
+  return handle_path(cmd, cmd->argv[0], cmd->arg, PROCFS_PATH_FL_NO_FOLLOW);
+}
+
+/* For commands which accept options before the path, e.g. "LIST -a /proc". */
+MODRET procfs_pre_list(cmd_rec *cmd) {
+  const char *path;
+  modret_t *mr;
+
+  mr = procfs_pre_path(cmd);
+  if (MODRET_ISERROR(mr) ||
+      procfs_engine == FALSE ||
+      cmd->argc < 2) {
+    return mr;
+  }
+
+  path = cmd->arg;
+  while (PR_ISSPACE(*path)) {
+    path++;
+  }
+
+  if (*path != '-') {
+    return mr;
+  }
+
+  while (*path == '-') {
+    pr_signals_handle();
+
+    while (*path != '\0' &&
+           !PR_ISSPACE(*path)) {
+      path++;
+    }
+
+    while (PR_ISSPACE(*path)) {
+      path++;
+    }
+  }
+
+  if (*path == '\0') {
+    return mr;
+  }
+
+  return handle_path(cmd, cmd->argv[0], path, 0);
 }
 
 MODRET procfs_pre_site(cmd_rec *cmd) {
@@ -356,9 +467,9 @@ MODRET procfs_pre_site(cmd_rec *cmd) {
    *  SITE COPY <from> <to> (mod_copy)
    */
 
-  if (strcmp(cmd->argv[1], "CHGRP") == 0 ||
-      strcmp(cmd->argv[1], "CHMOD") == 0 ||
-      strcmp(cmd->argv[1], "UTIME") == 0) {
+  if (strcasecmp(cmd->argv[1], "CHGRP") == 0 ||
+      strcasecmp(cmd->argv[1], "CHMOD") == 0 ||
+      strcasecmp(cmd->argv[1], "UTIME") == 0) {
     register unsigned int i;
     char *arg = "";
 
@@ -376,19 +487,27 @@ MODRET procfs_pre_site(cmd_rec *cmd) {
 
     cmd_name = pstrcat(cmd->tmp_pool, cmd->argv[0], " ", cmd->argv[1], NULL);
     path = arg;
-    return handle_path(cmd, cmd_name, path);
+    return handle_path(cmd, cmd_name, path, 0);
 
-  } else if (strcmp(cmd->argv[1], "CPFR") == 0 ||
-             strcmp(cmd->argv[1], "CPTO") == 0 ||
-             strcmp(cmd->argv[1], "MKDIR") == 0 ||
-             strcmp(cmd->argv[1], "RMDIR") == 0) {
+  } else if (strcasecmp(cmd->argv[1], "CPFR") == 0 ||
+             strcasecmp(cmd->argv[1], "CPTO") == 0 ||
+             strcasecmp(cmd->argv[1], "MKDIR") == 0 ||
+             strcasecmp(cmd->argv[1], "RMDIR") == 0) {
+
+    register unsigned int i;
+    char *arg = "";
+
+    /* These paths can contain spaces, too. */
+    for (i = 2; i < cmd->argc; i++) {
+      arg = pstrcat(cmd->tmp_pool, arg, *arg ? " " : "", cmd->argv[i], NULL);
+    }
 
     cmd_name = pstrcat(cmd->tmp_pool, cmd->argv[0], " ", cmd->argv[1], NULL);
-    path = cmd->argv[2];
-    return handle_path(cmd, cmd_name, path);
+    path = arg;
+    return handle_path(cmd, cmd_name, path, 0);
 
-  } else if (strcmp(cmd->argv[1], "COPY") == 0 ||
-             strcmp(cmd->argv[1], "SYMLINK") == 0) {
+  } else if (strcasecmp(cmd->argv[1], "COPY") == 0 ||
+             strcasecmp(cmd->argv[1], "SYMLINK") == 0) {
     char *from, *to;
     modret_t *mr;
 
@@ -400,12 +519,13 @@ MODRET procfs_pre_site(cmd_rec *cmd) {
     from = cmd->argv[2];
     to = cmd->argv[3];
 
-    mr = handle_path(cmd, cmd_name, from);
+    mr = handle_path(cmd, cmd_name, from, 0);
     if (MODRET_ISERROR(mr)) {
       return mr;
     }
 
-    return handle_path(cmd, cmd_name, to);
+    return handle_path(cmd, cmd_name, to,
+      strcasecmp(cmd->argv[1], "SYMLINK") == 0 ? PROCFS_PATH_FL_NO_FOLLOW : 0);
 
   } else {
     pr_trace_msg(trace_channel, 7,
@@ -428,7 +548,24 @@ MODRET procfs_sftp_pre_path(cmd_rec *cmd) {
   }
 
   path = cmd->argv[1];
-  return handle_path(cmd, cmd->argv[0], path);
+  return handle_path(cmd, cmd->argv[0], path, 0);
+}
+
+/* For requests which act on a symlink itself. */
+MODRET procfs_sftp_pre_link(cmd_rec *cmd) {
+  const char *proto;
+
+  if (procfs_engine == FALSE) {
+    return PR_DECLINED(cmd);
+  }
+
+  proto = pr_session_get_protocol(0);
+  if (strcmp(proto, "sftp") != 0) {
+    return PR_DECLINED(cmd);
+  }
+
+  return handle_path(cmd, cmd->argv[0], cmd->argv[1],
+    PROCFS_PATH_FL_NO_FOLLOW);
 }
 
 MODRET procfs_sftp_pre_extended(cmd_rec *cmd) {
@@ -453,7 +590,7 @@ MODRET procfs_sftp_pre_extended(cmd_rec *cmd) {
   if (cmd->argv[2] != NULL) {
     src_path = cmd->argv[2];
 
-    mr = handle_path(cmd, cmd->argv[1], src_path);
+    mr = handle_path(cmd, cmd->argv[1], src_path, 0);
     if (MODRET_ISERROR(mr)) {
       return mr;
     }
@@ -464,7 +601,7 @@ MODRET procfs_sftp_pre_extended(cmd_rec *cmd) {
   }
 
   dst_path = cmd->argv[3];
-  return handle_path(cmd, cmd->argv[1], dst_path);
+  return handle_path(cmd, cmd->argv[1], dst_path, 0);
 }
 
 MODRET procfs_sftp_pre_hardlink(cmd_rec *cmd) {
@@ -495,12 +632,12 @@ MODRET procfs_sftp_pre_hardlink(cmd_rec *cmd) {
   src_path = pstrndup(cmd->tmp_pool, cmd->arg, ptr - cmd->arg);
   dst_path = pstrdup(cmd->tmp_pool, ptr + 1);
 
-  mr = handle_path(cmd, cmd->argv[0], src_path);
+  mr = handle_path(cmd, cmd->argv[0], src_path, 0);
   if (MODRET_ISERROR(mr)) {
     return mr;
   }
 
-  return handle_path(cmd, cmd->argv[0], dst_path);
+  return handle_path(cmd, cmd->argv[0], dst_path, PROCFS_PATH_FL_NO_FOLLOW);
 }
 
 MODRET procfs_sftp_pre_symlink(cmd_rec *cmd) {
@@ -531,12 +668,12 @@ MODRET procfs_sftp_pre_symlink(cmd_rec *cmd) {
   src_path = pstrndup(cmd->tmp_pool, cmd->arg, ptr - cmd->arg);
   dst_path = pstrdup(cmd->tmp_pool, ptr + 1);
 
-  mr = handle_path(cmd, cmd->argv[0], src_path);
+  mr = handle_path(cmd, cmd->argv[0], src_path, 0);
   if (MODRET_ISERROR(mr)) {
     return mr;
   }
 
-  return handle_path(cmd, cmd->argv[0], dst_path);
+  return handle_path(cmd, cmd->argv[0], dst_path, PROCFS_PATH_FL_NO_FOLLOW);
 }
 
 MODRET procfs_post_pass(cmd_rec *cmd) {
@@ -701,8 +838,8 @@ static cmdtable procfs_cmdtab[] = {
   { PRE_CMD,		C_APPE,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
   { PRE_CMD,		C_CWD,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
   { PRE_CMD,		C_XCWD,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
-  { PRE_CMD,		C_DELE,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
-  { PRE_CMD,		C_LIST,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
+  { PRE_CMD,		C_DELE,	G_NONE,	procfs_pre_link,	FALSE, FALSE },
+  { PRE_CMD,		C_LIST,	G_NONE,	procfs_pre_list,	FALSE, FALSE },
   { PRE_CMD,		C_MDTM,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
   { PRE_CMD,		C_MFF,	G_NONE,	procfs_pre_mfmt,	FALSE, FALSE },
   { PRE_CMD,		C_MFMT,	G_NONE,	procfs_pre_mfmt,	FALSE, FALSE },
@@ -710,15 +847,15 @@ static cmdtable procfs_cmdtab[] = {
   { PRE_CMD,		C_XMKD,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
   { PRE_CMD,		C_MLSD,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
   { PRE_CMD,		C_MLST,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
-  { PRE_CMD,		C_NLST,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
+  { PRE_CMD,		C_NLST,	G_NONE,	procfs_pre_list,	FALSE, FALSE },
   { PRE_CMD,		C_RETR,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
   { PRE_CMD,		C_RMD,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
   { PRE_CMD,		C_XRMD,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
-  { PRE_CMD,		C_RNFR,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
-  { PRE_CMD,		C_RNTO,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
+  { PRE_CMD,		C_RNFR,	G_NONE,	procfs_pre_link,	FALSE, FALSE },
+  { PRE_CMD,		C_RNTO,	G_NONE,	procfs_pre_link,	FALSE, FALSE },
   { PRE_CMD,		C_SITE,	G_NONE,	procfs_pre_site,	FALSE, FALSE },
   { PRE_CMD,		C_SIZE,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
-  { PRE_CMD,		C_STAT,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
+  { PRE_CMD,		C_STAT,	G_NONE,	procfs_pre_list,	FALSE, FALSE },
   { PRE_CMD,		C_STOR,	G_NONE,	procfs_pre_path,	FALSE, FALSE },
 
   /* mod_digest FTP commands */
@@ -734,9 +871,9 @@ static cmdtable procfs_cmdtab[] = {
   /* SFTP */
   { PRE_CMD, "EXTENDED",	G_NONE, procfs_sftp_pre_extended, FALSE, FALSE },
   { PRE_CMD, "LINK",		G_NONE, procfs_sftp_pre_hardlink, FALSE, FALSE },
-  { PRE_CMD, "LSTAT",		G_NONE, procfs_sftp_pre_path, FALSE, FALSE },
+  { PRE_CMD, "LSTAT",		G_NONE, procfs_sftp_pre_link, FALSE, FALSE },
   { PRE_CMD, "OPENDIR",		G_NONE, procfs_sftp_pre_path, FALSE, FALSE },
-  { PRE_CMD, "READLINK",	G_NONE, procfs_sftp_pre_path, FALSE, FALSE },
+  { PRE_CMD, "READLINK",	G_NONE, procfs_sftp_pre_link, FALSE, FALSE },
   { PRE_CMD, "REALPATH",	G_NONE, procfs_sftp_pre_path, FALSE, FALSE },
   { PRE_CMD, "SETSTAT",		G_NONE, procfs_sftp_pre_path, FALSE, FALSE },
   { PRE_CMD, "SYMLINK",		G_NONE, procfs_sftp_pre_symlink, FALSE, FALSE },

@@ -29,6 +29,11 @@ my $TESTS = {
     test_class => [qw(forking)],
   },
 
+  procfs_sftp_open_resolved_paths => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
   procfs_sftp_lstat => {
     order => ++$order,
     test_class => [qw(forking)],
@@ -300,6 +305,144 @@ sub procfs_sftp_open_readonly {
   if ($@) {
     $ex = $@ unless $ex;
   }
+
+  test_cleanup($setup, $ex);
+}
+
+sub procfs_sftp_open_resolved_paths {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'procfs');
+
+  my $rsa_host_key = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/ssh_host_rsa_key");
+  my $dsa_host_key = File::Spec->rel2abs("$ENV{PROFTPD_TEST_DIR}/t/etc/modules/mod_sftp/ssh_host_dsa_key");
+
+  # The symlink itself does not point into /proc.
+  my $root_symlink = File::Spec->rel2abs("$setup->{home_dir}/root.lnk");
+  unless (symlink('/', $root_symlink)) {
+    die("Can't symlink $root_symlink: $!");
+  }
+
+  my $test_files = [
+    '//proc/self/maps',
+    '/./proc/self/maps',
+    '/tmp/../proc/self/maps',
+    "$root_symlink/proc/self/maps",
+  ];
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'procfs:20 sftp:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_procfs.c' => {
+        ProcfsEngine => 'on',
+        ProcfsLog => $setup->{log_file},
+      },
+
+      'mod_sftp.c' => [
+        'SFTPEngine on',
+        "SFTPLog $setup->{log_file}",
+        "SFTPHostKey $rsa_host_key",
+        "SFTPHostKey $dsa_host_key",
+      ],
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::SSH2;
+
+  my $ex;
+
+  # Ignore SIGPIPE
+  local $SIG{PIPE} = sub { };
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $ssh2 = Net::SSH2->new();
+      unless ($ssh2->connect('127.0.0.1', $port)) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't connect to SSH2 server: [$err_name] ($err_code) $err_str");
+      }
+
+      unless ($ssh2->auth_password($setup->{user}, $setup->{passwd})) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't login to SSH2 server: [$err_name] ($err_code) $err_str");
+      }
+
+      my $sftp = $ssh2->sftp();
+      unless ($sftp) {
+        my ($err_code, $err_name, $err_str) = $ssh2->error();
+        die("Can't use SFTP on SSH2 server: [$err_name] ($err_code) $err_str");
+      }
+
+      foreach my $test_file (@$test_files) {
+        my $fh = $sftp->open($test_file, O_RDONLY);
+        if ($fh) {
+          die("OPEN $test_file succeeded unexpectedly");
+        }
+
+        my ($err_code, $err_name) = $sftp->error();
+
+        my $expected = 'SSH_FX_NO_SUCH_FILE';
+        $self->assert($expected eq $err_name,
+          test_msg("Expected error name '$expected', got '$err_name'"));
+
+        $expected = 2;
+        $self->assert($expected == $err_code,
+          test_msg("Expected error code $expected, got $err_code"));
+      }
+
+      $sftp = undef;
+      $ssh2->disconnect();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
 
   test_cleanup($setup, $ex);
 }
