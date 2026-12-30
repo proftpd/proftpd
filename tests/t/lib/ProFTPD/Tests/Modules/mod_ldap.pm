@@ -7,6 +7,7 @@ use strict;
 use File::Path qw(mkpath rmtree);
 use File::Spec;
 use IO::Handle;
+use IO::Socket::INET;
 
 use Net::LDAP qw(LDAP_NO_SUCH_OBJECT);
 use Net::LDAP::Entry;
@@ -114,6 +115,11 @@ my $TESTS = {
   },
 
   ldap_default_auth_scheme => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
+  ldap_use_tls_multiple_servers => {
     order => ++$order,
     test_class => [qw(forking)],
   },
@@ -1638,6 +1644,133 @@ sub ldap_default_auth_scheme {
   }
 
   unlink($log_file);
+}
+
+sub ldap_use_tls_multiple_servers {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $config_file = "$tmpdir/ldap.conf";
+  my $pid_file = File::Spec->rel2abs("$tmpdir/ldap.pid");
+  my $scoreboard_file = File::Spec->rel2abs("$tmpdir/ldap.scoreboard");
+
+  my $log_file = File::Spec->rel2abs('tests.log');
+
+  # Use our own listening sockets instead of an LDAP server, since we only need
+  # the first LDAP request that mod_ldap sends on each connection.  The first
+  # server closes every connection, so that mod_ldap uses the other ones.
+  my $listeners = [];
+  for (my $i = 0; $i < 3; $i++) {
+    my $listener = IO::Socket::INET->new(
+      LocalAddr => '127.0.0.1',
+      Listen => 5,
+      Proto => 'tcp',
+    );
+    unless ($listener) {
+      die("Can't listen on 127.0.0.1: $!");
+    }
+
+    push(@$listeners, $listener);
+  }
+
+  my ($first_port, $second_port, $third_port) = map { $_->sockport() } @$listeners;
+
+  my $config = {
+    PidFile => $pid_file,
+    ScoreboardFile => $scoreboard_file,
+    SystemLog => $log_file,
+    TraceLog => $log_file,
+    Trace => 'ldap:20',
+    AuthOrder => 'mod_ldap.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_ldap.c' => [
+        "LDAPServer ldap://127.0.0.1:$first_port/??sub",
+        "LDAPServer ldap://127.0.0.1:$second_port/??sub",
+        "LDAPServer 127.0.0.1:$third_port",
+        'LDAPUseTLS on',
+        'LDAPUsers dc=example,dc=com (uid=%u)',
+      ],
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($config_file, $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+
+      # The PASS command causes the lookup of the user.  We cannot wait for the
+      # response, since we have to handle the LDAP connections first.
+      $client->user('test');
+      $client->{ftp}->command('PASS', 'test');
+
+      # Every connection must start with the STARTTLS request, see RFC 4511,
+      # Section 4.14.1.
+      my $starttls_oid = '1.3.6.1.4.1.1466.20037';
+
+      foreach my $listener (@$listeners) {
+        my $ldap_port = $listener->sockport();
+
+        $listener->timeout(5);
+        my $conn = $listener->accept();
+        unless ($conn) {
+          die("No LDAP connection to port $ldap_port");
+        }
+
+        my $request = '';
+        $conn->sysread($request, 1024);
+        $conn->close();
+
+        $self->assert(index($request, $starttls_oid) != -1,
+          test_msg("Expected STARTTLS request on port $ldap_port, got '" .
+            unpack('H*', $request) . "'"));
+      }
+
+      $client->{ftp}->close();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($config_file, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($pid_file);
+  $self->assert_child_ok($pid);
+
+  test_cleanup($log_file, $ex);
 }
 
 1;

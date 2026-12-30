@@ -2670,18 +2670,18 @@ static void server_infos_free(void) {
     array_header *infos;
 
     c = find_config(s->conf, CONF_PARAM, "LDAPServer", FALSE);
-    if (c == NULL) {
-      continue;
-    }
+    while (c != NULL) {
+      pr_signals_handle();
 
-    pr_signals_handle();
+      infos = c->argv[0];
+      for (i = 0; i < infos->nelts; i++) {
+        struct server_info *info;
 
-    infos = c->argv[0];
-    for (i = 0; i < infos->nelts; i++) {
-      struct server_info *info;
+        info = ((struct server_info **) infos->elts)[i];
+        server_info_free(info);
+      }
 
-      info = ((struct server_info **) infos->elts)[i];
-      server_info_free(info);
+      c = find_config_next(c, c->next, CONF_PARAM, "LDAPServer", FALSE);
     }
   }
 }
@@ -3621,94 +3621,96 @@ static void ldap_postparse_ev(const void *event_data, void *user_data) {
 #endif /* LDAP_OPT_X_TLS */
 
     c = find_config(s->conf, CONF_PARAM, "LDAPServer", FALSE);
-    if (c == NULL) {
-      continue;
-    }
+    while (c != NULL) {
+      pr_signals_handle();
 
-    infos = c->argv[0];
+      infos = c->argv[0];
 
-    for (i = 0; i < infos->nelts; i++) {
-      struct server_info *info;
+      for (i = 0; i < infos->nelts; i++) {
+        struct server_info *info;
 
-      info = ((struct server_info **) infos->elts)[i];
+        info = ((struct server_info **) infos->elts)[i];
 
-      if (info->url_desc != NULL) {
-        if (info->url_desc->lud_scope != search_scope) {
-          /* When LDAP URLs are used, the search scope is part of the URL
-           * syntax, which takes precedence over LDAPSearchScope.
-           */
-          pr_log_debug(DEBUG2, MOD_LDAP_VERSION
-            ": ignoring configured LDAPSearchScope for LDAP URL '%s'",
-            info->info_text);
-        }
-
-        /* If the scheme is "ldaps", AND LDAPUseTLS has been explicitly
-         * configured, warn that it will be ignored.
-         */
-        if (use_tls != -1) {
-          if (strcasecmp(info->url_desc->lud_scheme, "ldaps") == 0) {
+        if (info->url_desc != NULL) {
+          if (info->url_desc->lud_scope != search_scope) {
+            /* When LDAP URLs are used, the search scope is part of the URL
+             * syntax, which takes precedence over LDAPSearchScope.
+             */
             pr_log_debug(DEBUG2, MOD_LDAP_VERSION
-              ": ignoring configured LDAPUseTLS for explicit LDAPS URL '%s'",
+              ": ignoring configured LDAPSearchScope for LDAP URL '%s'",
               info->info_text);
-          } else {
+          }
+
+          /* If the scheme is "ldaps", AND LDAPUseTLS has been explicitly
+           * configured, warn that it will be ignored.
+           */
+          if (use_tls != -1) {
+            if (strcasecmp(info->url_desc->lud_scheme, "ldaps") == 0) {
+              pr_log_debug(DEBUG2, MOD_LDAP_VERSION
+                ": ignoring configured LDAPUseTLS for explicit LDAPS URL '%s'",
+                info->info_text);
+            } else {
+              info->use_starttls = use_tls;
+            }
+          }
+
+        } else {
+          int res;
+          char *url, *url_text;
+          LDAPURLDesc *url_desc;
+
+          /* Construct an LDAP URL, and parse it. */
+
+          url = pstrcat(c->pool, "ldap://", info->host, NULL);
+          if (info->port_text != NULL) {
+            url = pstrcat(c->pool, url, ":", info->port_text, NULL);
+          }
+
+          switch (search_scope) {
+            case LDAP_SCOPE_SUBTREE:
+              url = pstrcat(c->pool, url, "/??sub", NULL);
+              break;
+
+            case LDAP_SCOPE_BASE:
+              url = pstrcat(c->pool, url, "/??base", NULL);
+              break;
+
+            case LDAP_SCOPE_ONELEVEL:
+              url = pstrcat(c->pool, url, "/??one", NULL);
+              break;
+
+            default:
+              break;
+          }
+
+          res = ldap_url_parse(url, &url_desc);
+          if (res != LDAP_URL_SUCCESS) {
+            /* This should only happen as a result of a coding bug. */
+            pr_log_pri(PR_LOG_NOTICE, MOD_LDAP_VERSION
+              ": invalid LDAP URL '%s': %s", url, ldap_err2string(res));
+            pr_session_disconnect(&ldap_module, PR_SESS_DISCONNECT_BAD_CONFIG,
+              NULL);
+          }
+
+          info->url_desc = url_desc;
+          info->port = url_desc->lud_port;
+
+          url_text = ldap_url_desc2str(url_desc);
+          if (url_text != NULL) {
+            pr_log_debug(DEBUG0, "%s: parsed URL '%s' as '%s'", c->name, url,
+              url_text);
+            info->url_text = url_text;
+          }
+
+          if (use_tls != -1) {
             info->use_starttls = use_tls;
           }
         }
 
-      } else {
-        int res;
-        char *url, *url_text;
-        LDAPURLDesc *url_desc;
-
-        /* Construct an LDAP URL, and parse it. */
-
-        url = pstrcat(c->pool, "ldap://", info->host, NULL);
-        if (info->port_text != NULL) {
-          url = pstrcat(c->pool, url, ":", info->port_text, NULL);
-        }
-
-        switch (search_scope) {
-          case LDAP_SCOPE_SUBTREE:
-            url = pstrcat(c->pool, url, "/??sub", NULL);
-            break;
-
-          case LDAP_SCOPE_BASE:
-            url = pstrcat(c->pool, url, "/??base", NULL);
-            break;
-
-          case LDAP_SCOPE_ONELEVEL:
-            url = pstrcat(c->pool, url, "/??one", NULL);
-            break;
-
-          default:
-            break;
-        }
-
-        res = ldap_url_parse(url, &url_desc);
-        if (res != LDAP_URL_SUCCESS) {
-          /* This should only happen as a result of a coding bug. */
-          pr_log_pri(PR_LOG_NOTICE, MOD_LDAP_VERSION
-            ": invalid LDAP URL '%s': %s", url, ldap_err2string(res));
-          pr_session_disconnect(&ldap_module, PR_SESS_DISCONNECT_BAD_CONFIG,
-            NULL);
-        }
-
-        info->url_desc = url_desc;
-        info->port = url_desc->lud_port;
-
-        url_text = ldap_url_desc2str(url_desc);
-        if (url_text != NULL) {
-          pr_log_debug(DEBUG0, "%s: parsed URL '%s' as '%s'", c->name, url,
-            url_text);
-          info->url_text = url_text;
-        }
-
-        if (use_tls != -1) {
-          info->use_starttls = use_tls;
-        }
+        server_info_get_ssl_defaults(info);
       }
 
-      server_info_get_ssl_defaults(info);
+      c = find_config_next(c, c->next, CONF_PARAM, "LDAPServer", FALSE);
     }
   }
 }
