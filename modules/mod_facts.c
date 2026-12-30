@@ -1897,6 +1897,7 @@ MODRET facts_mlst(cmd_rec *cmd) {
   const mode_t *fake_mode = NULL;
   unsigned char *ptr;
   const char *path, *decoded_path;
+  char *canon_path, *best_path;
   const char *fake_user = NULL, *fake_group = NULL;
   struct mlinfo info;
 
@@ -1922,8 +1923,17 @@ MODRET facts_mlst(cmd_rec *cmd) {
     decoded_path = path = pr_fs_getcwd();
   }
 
-  if (!dir_check(cmd->tmp_pool, cmd, cmd->group, (char *) decoded_path,
-      &hidden)) {
+  canon_path = dir_canonical_path(cmd->tmp_pool, decoded_path);
+  best_path = dir_best_path(cmd->tmp_pool, decoded_path);
+
+  /* Check both the path given by the client, and the path to which it
+   * resolves, just as is done for the entries listed by MLSD.
+   */
+  if (canon_path == NULL ||
+      best_path == NULL ||
+      !dir_check(cmd->tmp_pool, cmd, cmd->group, canon_path, &hidden) ||
+      (hidden == FALSE &&
+       !dir_check(cmd->tmp_pool, cmd, cmd->group, best_path, &hidden))) {
     int xerrno = EACCES;
 
     pr_log_debug(DEBUG4, MOD_FACTS_VERSION ": %s command denied by <Limit>",
@@ -1956,10 +1966,10 @@ MODRET facts_mlst(cmd_rec *cmd) {
     }
   }
 
-  fake_mode = get_param_ptr(get_dir_ctxt(cmd->tmp_pool, (char *) decoded_path),
+  fake_mode = get_param_ptr(get_dir_ctxt(cmd->tmp_pool, best_path),
     "DirFakeMode", FALSE);
 
-  c = find_config(get_dir_ctxt(cmd->tmp_pool, (char *) decoded_path),
+  c = find_config(get_dir_ctxt(cmd->tmp_pool, best_path),
     CONF_PARAM, "DirFakeUser", FALSE);
   if (c != NULL) {
     if (c->argc > 0) {
@@ -1980,7 +1990,7 @@ MODRET facts_mlst(cmd_rec *cmd) {
     }
   }
 
-  c = find_config(get_dir_ctxt(cmd->tmp_pool, (char *) decoded_path),
+  c = find_config(get_dir_ctxt(cmd->tmp_pool, best_path),
     CONF_PARAM, "DirFakeGroup", FALSE);
   if (c != NULL) {
     if (c->argc > 0) {
