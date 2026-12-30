@@ -1688,8 +1688,27 @@ static int fxp_attrs_set(pr_fh_t *fh, const char *path, struct stat *attrs,
           xerrno = errno;
 
         } else {
-          res = pr_fsio_truncate(path, attrs->st_size);
-          xerrno = errno;
+          unsigned char *allow_overwrite;
+
+          /* Changing the size of an existing file changes its contents, thus
+           * honor AllowOverwrite.  For a file handle, this has already been
+           * checked when the file was opened for writing.
+           */
+          allow_overwrite = get_param_ptr(get_dir_ctxt(fxp->pool,
+            (char *) path), "AllowOverwrite", FALSE);
+          if (allow_overwrite == NULL ||
+              *allow_overwrite == FALSE) {
+            (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+              "denying size change of '%s': AllowOverwrite permission denied",
+              path);
+
+            xerrno = EACCES;
+            res = -1;
+
+          } else {
+            res = pr_fsio_truncate(path, attrs->st_size);
+            xerrno = errno;
+          }
         }
 
       } else {
