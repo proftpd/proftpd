@@ -173,6 +173,30 @@ static cmd_rec *scp_cmd_alloc(pool *p, const char *name, const char *arg) {
   return cmd;
 }
 
+/* An upload may set the permissions and times of the paths which it creates.
+ * If the path existed before, though, changing these is subject to the same
+ * policies as SITE CHMOD and SITE UTIME.
+ */
+static int scp_allow_attrs(pool *p, const char *cmd_name,
+    struct scp_path *sp, const char *path) {
+  cmd_rec *cmd;
+
+  if (sp->file_existed == FALSE) {
+    return TRUE;
+  }
+
+  cmd = scp_cmd_alloc(p, cmd_name, path);
+  if (pr_filter_allow_path(get_dir_ctxt(p, (char *) path), path) == 0 &&
+      dir_check_canon(p, cmd, G_WRITE, path, NULL)) {
+    return TRUE;
+  }
+
+  (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+    "scp: %s of existing path '%s' blocked by configuration, ignoring "
+    "attributes sent by client", cmd_name, path);
+  return FALSE;
+}
+
 static int scp_destroy_paths(struct scp_paths *paths) {
   if (paths == NULL) {
     return 0;
@@ -977,6 +1001,8 @@ static int recv_finfo(pool *p, uint32_t channel_id, struct scp_path *sp,
         sp->wrote_errors = TRUE;
         return 1;
       }
+
+      sp->file_existed = TRUE;
     }
 
     /* At this point, the info in sp is for the parent directory; we can
@@ -1003,6 +1029,7 @@ static int recv_finfo(pool *p, uint32_t channel_id, struct scp_path *sp,
 
     /* And the perms. */
     parent_sp->perms = sp->perms;
+    parent_sp->file_existed = sp->file_existed;
     parent_sp->parent_dir = sp->parent_dir;
 
     /* Reset sp, for reuse for the next file coming in. */
@@ -1324,7 +1351,8 @@ static int recv_eod(pool *p, uint32_t channel_id, struct scp_path *sp,
   if (!(sftp_opts & SFTP_OPT_IGNORE_SCP_UPLOAD_PERMS)) {
     pr_trace_msg(trace_channel, 9, "setting perms %04o on directory '%s'",
       (unsigned int) parent_sp->perms, parent_sp->path);
-    if (pr_fsio_chmod(parent_sp->path, parent_sp->perms) < 0) {
+    if (scp_allow_attrs(p, "SITE_CHMOD", parent_sp, parent_sp->path) &&
+        pr_fsio_chmod(parent_sp->path, parent_sp->perms) < 0) {
       int xerrno = errno;
 
       pr_trace_msg(trace_channel, 2, "error setting mode %04o on '%s': %s",
@@ -1349,7 +1377,8 @@ static int recv_eod(pool *p, uint32_t channel_id, struct scp_path *sp,
      * skip the utimes on the upload file.
      */
     if (!(sftp_opts & SFTP_OPT_IGNORE_SCP_UPLOAD_TIMES)) {
-      if (pr_fsio_utimes(parent_sp->filename, parent_sp->times) < 0) {
+      if (scp_allow_attrs(p, "SITE_UTIME", parent_sp, parent_sp->filename) &&
+          pr_fsio_utimes(parent_sp->filename, parent_sp->times) < 0) {
         int xerrno = errno;
 
         pr_trace_msg(trace_channel, 2,
@@ -1584,7 +1613,8 @@ static int recv_path(pool *p, uint32_t channel_id, struct scp_path *sp,
       pr_trace_msg(trace_channel, 9, "setting perms %04o on file '%s'",
         (unsigned int) sp->perms, sp->fh->fh_path);
 
-      if (pr_fsio_fchmod(sp->fh, sp->perms) < 0) {
+      if (scp_allow_attrs(p, "SITE_CHMOD", sp, sp->best_path) &&
+          pr_fsio_fchmod(sp->fh, sp->perms) < 0) {
         int xerrno = errno;
 
         pr_trace_msg(trace_channel, 2, "error setting mode %04o on '%s': %s",
