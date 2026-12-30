@@ -21,6 +21,11 @@ my $TESTS = {
     test_class => [qw(forking rootprivs)],
   },
 
+  cap_set_without_chown => {
+    order => ++$order,
+    test_class => [qw(forking rootprivs)],
+  },
+
   cap_dac_override_ifuser_bug3576 => {
     order => ++$order,
     test_class => [qw(bug forking mod_ifsession rootprivs)],
@@ -964,6 +969,114 @@ sub cap_dac_override {
   # Stop server
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub cap_set_without_chown {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    # The log message we expect is emitted at this level
+    DebugLevel => 1,
+
+    # By default, all capabilities are dropped after login.
+    RootRevoke => 'off',
+
+    IfModules => {
+      'mod_cap.c' => {
+        CapabilitiesSet => '-CAP_SETUID',
+      },
+
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $caps;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($line =~ /mod_cap\/\S+: capabilities '(.*)'/) {
+          $caps = $1;
+          last;
+        }
+      }
+
+      close($fh);
+
+      $self->assert(defined($caps),
+        test_msg("Did not see expected SystemLog message"));
+
+      # CAP_CHOWN is not one of the default capabilities (Issue #2569).
+      $self->assert($caps !~ /cap_chown/,
+        test_msg("Unexpected cap_chown in capabilities '$caps'"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
 
   test_cleanup($setup, $ex);
 }
