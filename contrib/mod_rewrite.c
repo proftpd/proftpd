@@ -1036,6 +1036,7 @@ static const char *rewrite_subst_backrefs(cmd_rec *cmd, const char *pattern,
        * want to stash the backrefs in the cmd->notes table.
        */
       if (use_notes == TRUE &&
+          matches->match_string != NULL &&
           matches->match_groups[i].rm_so != -1) {
         char *key, *value, tmp;
 
@@ -1126,7 +1127,8 @@ static const char *rewrite_subst_backrefs(cmd_rec *cmd, const char *pattern,
       }
     }
 
-    if (matches->match_groups[i].rm_so != -1) {
+    if (matches->match_string != NULL &&
+        matches->match_groups[i].rm_so != -1) {
       const char *res;
       char *value, tmp;
 
@@ -2834,6 +2836,12 @@ MODRET rewrite_fixup(cmd_rec *cmd) {
 
     /* Add this Rule's ID to the list of seen Rules. */
     *((unsigned int *) push_array(seen_rules)) = *((unsigned int *) c->argv[5]);
+
+    /* Any condition backrefs still held here were captured for an earlier
+     * command, whose pool is long gone; discard them before evaluating this
+     * Rule's own conditions.
+     */
+    memset(&rewrite_cond_matches, '\0', sizeof(rewrite_cond_matches));
 
     /* Make sure the given RewriteRule regex matches the command argument. */
     memset(&rewrite_rule_matches, '\0', sizeof(rewrite_rule_matches));
