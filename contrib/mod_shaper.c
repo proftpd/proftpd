@@ -230,7 +230,7 @@ static int shaper_get_queue(const char *path) {
 }
 
 static int shaper_decrypt_msg(pool *p,
-    struct shaper_msg *in_msg, size_t in_msglen,
+    const struct shaper_msg *in_msg, size_t in_msglen,
     struct shaper_msg **out_msg, size_t *out_msglen) {
 #if defined(PR_USE_OPENSSL)
   unsigned char *iv, *ptr, *decrypted_msg;
@@ -239,7 +239,7 @@ static int shaper_decrypt_msg(pool *p,
 
   if (shaper_decrypt_ctx == NULL) {
     /* Decryption not initialized; skip it. */
-    *out_msg = in_msg;
+    *out_msg = (struct shaper_msg *) in_msg;
     *out_msglen = in_msglen;
     return 0;
   }
@@ -466,9 +466,6 @@ static int shaper_msg_recv(void) {
       msglen = msgrcv(shaper_qid, msg, msgsz, getpid(), IPC_NOWAIT|MSG_NOERROR);
       continue;
     }
-
-    msg = rcvd_msg;
-    msglen = rcvd_msglen;
 
     memcpy(&prio, rcvd_msg->mtext, sizeof(unsigned int));
     memcpy(&downrate, rcvd_msg->mtext + sizeof(unsigned int),
