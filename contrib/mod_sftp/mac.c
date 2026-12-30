@@ -726,6 +726,11 @@ const char *sftp_mac_get_read_algo(void) {
 }
 
 int sftp_mac_is_read_etm(void) {
+  /* AEAD ciphers have no separate MAC, and thus no ETM mode. */
+  if (sftp_cipher_get_read_auth_size() > 0) {
+    return FALSE;
+  }
+
   if (read_macs[read_mac_idx].key != NULL) {
     return read_macs[read_mac_idx].is_etm;
   }
@@ -852,6 +857,13 @@ int sftp_mac_set_read_key(pool *p, const EVP_MD *hash, const unsigned char *k,
   }
 
   if (mac->mac_len == 0) {
+    if (mac->digest == NULL) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "no MAC algorithm negotiated for non-AEAD cipher, rejecting");
+      errno = EINVAL;
+      return -1;
+    }
+
     blocksz = EVP_MD_size(mac->digest);
 
   } else {

@@ -1092,6 +1092,13 @@ int sftp_ssh2_packet_read(int sockfd, struct ssh2_packet *pkt) {
       pkt->mac_len = sftp_mac_get_block_size();
     }
 
+    if (pkt->mac_len > EVP_MAX_MD_SIZE) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "invalid MAC length (%lu bytes, exceeds maximum %lu), disconnecting",
+        (unsigned long) pkt->mac_len, (unsigned long) EVP_MAX_MD_SIZE);
+      SFTP_DISCONNECT_CONN(SFTP_SSH2_DISCONNECT_MAC_ERROR, NULL);
+    }
+
     pr_trace_msg(trace_channel, 20, "SSH2 packet MAC len = %lu bytes",
       (unsigned long) pkt->mac_len);
 
