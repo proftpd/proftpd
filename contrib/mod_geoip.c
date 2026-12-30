@@ -140,6 +140,8 @@ static const char *trace_channel = "geoip";
 static const char *get_geoip_filter_name(int);
 static const char *get_geoip_filter_value(int);
 
+static int geoip_sess_init(void);
+
 static int get_filter_id(const char *filter_name) {
   register unsigned int i;
   int filter_id = -1;
@@ -1120,6 +1122,9 @@ static void set_geoip_value(const char *key, const char *value) {
       "error setting %s environment variable: %s", key, strerror(errno));
   }
 
+  /* There may already be a value, if a HOST command changed the server. */
+  (void) pr_table_remove(session.notes, key, NULL);
+
   res = pr_table_add_dup(session.notes, pstrdup(session.pool, key),
     (char *) value, 0);
   if (res < 0) {
@@ -1462,6 +1467,27 @@ static void geoip_restart_ev(const void *event_data, void *user_data) {
   static_geoips = make_array(geoip_pool, 0, sizeof(GeoIP *));
 }
 
+static void geoip_sess_reinit_ev(const void *event_data, void *user_data) {
+  int res;
+
+  /* A HOST command changed the main_server pointer; reinitialize ourselves. */
+
+  pr_event_unregister(&geoip_module, "core.session-reinit",
+    geoip_sess_reinit_ev);
+
+  /* Reset defaults. */
+  geoip_engine = FALSE;
+  geoip_policy = GEOIP_POLICY_ALLOW_DENY;
+  (void) close(geoip_logfd);
+  geoip_logfd = -1;
+
+  res = geoip_sess_init();
+  if (res < 0) {
+    pr_session_disconnect(&geoip_module, PR_SESS_DISCONNECT_CONFIG_ACL,
+      "GeoIP Filters");
+  }
+}
+
 /* Initialization functions
  */
 
@@ -1486,6 +1512,9 @@ static int geoip_sess_init(void) {
   array_header *sess_geoips;
   int res;
   pool *tmp_pool;
+
+  pr_event_register(&geoip_module, "core.session-reinit", geoip_sess_reinit_ev,
+    NULL);
 
   c = find_config(main_server->conf, CONF_PARAM, "GeoIPEngine", FALSE);
   if (c) {
@@ -1545,6 +1574,7 @@ static int geoip_sess_init(void) {
       "no usable GeoIPTable files found, skipping GeoIP lookups");
 
     (void) close(geoip_logfd);
+    geoip_logfd = -1;
     destroy_pool(tmp_pool);
     return 0;
   }

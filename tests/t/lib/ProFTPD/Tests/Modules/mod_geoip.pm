@@ -26,6 +26,16 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
+  geoip_engine_with_host => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
+  geoip_policy_with_host => {
+    order => ++$order,
+    test_class => [qw(bug forking)],
+  },
+
 };
 
 sub new {
@@ -209,6 +219,144 @@ sub geoip_multi_allow_bug4188 {
   $self->assert_child_ok($pid);
 
   test_cleanup($setup->{log_file}, $ex);
+}
+
+# Checks that the settings of a name-based vhost are used, once a HOST command
+# has selected that vhost.
+sub geoip_with_host {
+  my $self = shift;
+  my $server_config = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'geoip');
+
+  my $geoip_ip_table = File::Spec->rel2abs('t/etc/modules/mod_geoip/GeoIP.dat');
+  my $host = 'ftp.example.com';
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'event:10 geoip:20',
+
+    DefaultServer => 'off',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_geoip.c' => $server_config,
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<VirtualHost 127.0.0.1>
+  Port $port
+  ServerAlias $host
+
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+
+  <IfModule mod_geoip.c>
+    GeoIPEngine on
+    GeoIPLog $setup->{log_file}
+    GeoIPTable $geoip_ip_table
+
+    # There is no country for 127.0.0.1.
+    GeoIPPolicy deny,allow
+    GeoIPAllowFilter CountryCode US
+  </IfModule>
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      # The "server config" does not restrict this client.
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+      $client->quit();
+
+      $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      eval {
+        $client->host($host);
+        $client->login($setup->{user}, $setup->{passwd});
+      };
+      unless ($@) {
+        die("Login succeeded unexpectedly");
+      }
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub geoip_engine_with_host {
+  my $self = shift;
+
+  geoip_with_host($self, ['GeoIPEngine off']);
+}
+
+sub geoip_policy_with_host {
+  my $self = shift;
+  my $geoip_ip_table = File::Spec->rel2abs('t/etc/modules/mod_geoip/GeoIP.dat');
+
+  geoip_with_host($self, [
+    'GeoIPEngine on',
+    "GeoIPTable $geoip_ip_table",
+    'GeoIPPolicy allow,deny',
+  ]);
 }
 
 1;
