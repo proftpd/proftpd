@@ -77,6 +77,16 @@ my $TESTS = {
     test_class => [qw(forking)],
   },
 
+  redis_reconnect => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
+  redis_reconnect_ssl => {
+    order => ++$order,
+    test_class => [qw(forking mod_tls)],
+  },
+
 };
 
 sub new {
@@ -1749,6 +1759,207 @@ sub redis_log_fmt_extra_with_log_on_event {
   }
 
   test_cleanup($setup, $ex);
+}
+
+# A minimal Redis server which closes the first connection after an RPUSH
+# command, and writes the names of all received commands to the given file.
+sub redis_reconnect_server {
+  my $listener = shift;
+  my $use_ssl = shift;
+  my $cert_file = shift;
+  my $commands_file = shift;
+
+  local $SIG{PIPE} = 'IGNORE';
+
+  open(my $fh, "> $commands_file") or die("Can't open $commands_file: $!");
+  $fh->autoflush(1);
+
+  for (my $i = 1; $i <= 2; $i++) {
+    my $conn = $listener->accept() or last;
+
+    if ($use_ssl) {
+      IO::Socket::SSL->start_SSL($conn,
+        SSL_server => 1,
+        SSL_cert_file => $cert_file,
+        SSL_key_file => $cert_file,
+      ) or last;
+    }
+
+    while (my $line = <$conn>) {
+      my ($count) = ($line =~ /^\*(\d+)/);
+      last unless $count;
+
+      my @args;
+      while ($count-- > 0) {
+        my ($len) = (<$conn> =~ /^\$(\d+)/);
+        read($conn, my $arg, $len + 2);
+        push(@args, substr($arg, 0, $len));
+      }
+
+      my $cmd = uc($args[0]);
+      print $fh "$i $cmd\n";
+
+      if ($cmd eq 'INFO') {
+        my $info = "redis_version:7.0.0\r\n";
+        print $conn "\$" . length($info) . "\r\n$info\r\n";
+
+      } elsif ($cmd eq 'RPUSH') {
+        print $conn ":1\r\n";
+        last if $i == 1;
+
+      } else {
+        print $conn "+OK\r\n";
+      }
+    }
+
+    close($conn);
+  }
+
+  close($fh);
+}
+
+sub redis_reconnect_run {
+  my $self = shift;
+  my $use_ssl = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'redis');
+
+  my $cert_file = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $ca_file = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+  my $commands_file = File::Spec->rel2abs("$tmpdir/commands.txt");
+
+  my $listener = IO::Socket::INET6->new(
+    LocalAddr => '127.0.0.1',
+    Listen => 5,
+    Proto => 'tcp',
+    Timeout => 10,
+  ) or die("Can't listen on 127.0.0.1: $!");
+
+  my $redis_server = '127.0.0.1:' . $listener->sockport() . ' default foobar 3';
+  if ($use_ssl) {
+    require IO::Socket::SSL;
+    $redis_server .= " ssl:true ssl-ca:$ca_file";
+  }
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'redis:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_redis.c' => [
+        'RedisEngine on',
+        "RedisServer $redis_server",
+        "RedisLog $setup->{log_file}",
+        'LogFormat custom "%u %m"',
+        'RedisLogOnCommand PWD custom',
+      ],
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Fork the Redis server
+  $self->handle_sigchld();
+  defined(my $redis_pid = fork()) or die("Can't fork: $!");
+  if ($redis_pid == 0) {
+    eval { redis_reconnect_server($listener, $use_ssl, $cert_file,
+      $commands_file) };
+    exit($@ ? 1 : 0);
+  }
+  $listener->close();
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      # The first PWD uses the first connection to the Redis server, and the
+      # second PWD needs a new one.
+      $client->pwd();
+      sleep(1);
+      $client->pwd();
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  kill('TERM', $redis_pid);
+
+  if ($ex) {
+    test_cleanup($setup, $ex);
+  }
+
+  eval {
+    open(my $fh, "< $commands_file") or die("Can't read $commands_file: $!");
+    my $commands = join(',', map { chomp; $_ } <$fh>);
+    close($fh);
+
+    my $expected = '1 PING,1 INFO,1 AUTH,1 SELECT,1 RPUSH,2 AUTH,2 SELECT,2 RPUSH';
+    $self->assert($expected eq $commands,
+      test_msg("Expected Redis commands '$expected', got '$commands'"));
+  };
+  if ($@) {
+    $ex = $@;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub redis_reconnect {
+  my $self = shift;
+
+  redis_reconnect_run($self, 0);
+}
+
+sub redis_reconnect_ssl {
+  my $self = shift;
+
+  redis_reconnect_run($self, 1);
 }
 
 1;
