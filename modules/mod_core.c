@@ -5214,6 +5214,7 @@ MODRET core_host(cmd_rec *cmd) {
    *   mod_dnsbl
    *   mod_exec
    *   mod_facts
+   *   mod_geoip
    *   mod_ident
    *   mod_ifsession
    *   mod_ldap
