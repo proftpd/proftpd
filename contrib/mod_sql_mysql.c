@@ -601,7 +601,7 @@ MODRET cmd_open(cmd_rec *cmd) {
     mysql_options(conn->mysql, MYSQL_OPT_SSL_KEY, conn->ssl_key_file);
   }
 
-# if defined(MARIADB_PACKAGE_VERSION_ID)
+# if defined(MARIADB_VERSION_ID)
   /* The MariaDB C Connector does not support MYSQL_OPT_SSL_MODE.  It verifies
    * the server certificate if a CA is configured, but verifying the name in
    * the certificate has to be requested.
@@ -615,7 +615,7 @@ MODRET cmd_open(cmd_rec *cmd) {
       &verify_identity);
   }
 
-# elif !defined(MARIADB_VERSION_ID)
+# else
   if (conn->ssl_ca_file != NULL ||
       conn->ssl_ca_dir != NULL) {
     unsigned int verify_mode = SSL_MODE_VERIFY_CA;
@@ -631,7 +631,7 @@ MODRET cmd_open(cmd_rec *cmd) {
   /* TLS SNI was implemented in MySQL 8.1.0. */
   mysql_options(conn->mysql, MYSQL_OPT_TLS_SNI_SERVERNAME, conn->host);
 #  endif /* MySQL 8.1.0 or later */
-# endif /* MARIADB_PACKAGE_VERSION_ID, MARIADB_VERSION_ID */
+# endif /* MARIADB_VERSION_ID */
 
 #elif defined(HAVE_MYSQL_MYSQL_SSL_SET)
   /* Per the MySQL docs, this function always returns success.  Errors are
@@ -704,27 +704,15 @@ MODRET cmd_open(cmd_rec *cmd) {
 
 #if defined(HAVE_MYSQL_MYSQL_GET_SSL_CIPHER)
   ssl_cipher = mysql_get_ssl_cipher(conn->mysql);
+  /* XXX Should we fail the connection here, if we expect an SSL session to
+   * have been successfully completed/required?
+   */
   if (ssl_cipher != NULL) {
     sql_log(DEBUG_FUNC, "%s", "MySQL SSL connection: true");
     sql_log(DEBUG_FUNC, "MySQL SSL cipher: %s", ssl_cipher);
 
   } else {
     sql_log(DEBUG_FUNC, "%s", "MySQL SSL connection: false");
-
-    /* Some client libraries, such as the MariaDB C Connector, also use servers
-     * which do not support SSL/TLS.  If a CA is configured, though, we expect
-     * the server to be verified.
-     */
-    if (conn->ssl_ca_file != NULL ||
-        conn->ssl_ca_dir != NULL) {
-      sql_log(DEBUG_FUNC, "%s", "exiting \tmysql cmd_open");
-
-      mysql_close(conn->mysql);
-      conn->mysql = NULL;
-
-      return PR_ERROR_MSG(cmd, MOD_SQL_MYSQL_VERSION,
-        "SSL/TLS is required, but the server does not support it");
-    }
   }
 #endif
 

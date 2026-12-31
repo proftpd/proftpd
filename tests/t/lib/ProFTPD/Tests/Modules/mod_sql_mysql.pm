@@ -16,12 +16,12 @@ $| = 1;
 my $order = 0;
 
 my $TESTS = {
-  sql_mysql_ssl_ca_server_without_ssl => {
+  sql_mysql_ssl_verify_identity_server_without_ssl => {
     order => ++$order,
     test_class => [qw(forking)],
   },
 
-  sql_mysql_no_ssl_ca_server_without_ssl => {
+  sql_mysql_no_ssl_server_without_ssl => {
     order => ++$order,
     test_class => [qw(forking)],
   },
@@ -220,15 +220,16 @@ sub mysql_server_without_ssl {
   test_cleanup($setup, $ex);
 }
 
-sub sql_mysql_ssl_ca_server_without_ssl {
+sub sql_mysql_ssl_verify_identity_server_without_ssl {
   my $self = shift;
   my $ca_file = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
 
-  # A configured CA requires that the server supports SSL/TLS.
-  mysql_server_without_ssl($self, "ssl-ca:$ca_file", 0);
+  # The identity can only be verified if the server supports SSL/TLS.
+  mysql_server_without_ssl($self,
+    "ssl-ca:$ca_file ssl-verify-identity:true", 0);
 }
 
-sub sql_mysql_no_ssl_ca_server_without_ssl {
+sub sql_mysql_no_ssl_server_without_ssl {
   my $self = shift;
 
   mysql_server_without_ssl($self, '', 1);
