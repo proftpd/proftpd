@@ -71,6 +71,11 @@ struct redis_rec {
   unsigned int minor_version;
   unsigned int patch_version;
 
+  /* The successfully used AUTH, SELECT parameters, for reconnects. */
+  const char *username;
+  const char *password;
+  const char *db_idx;
+
   /* Table mapping modules to their namespaces */
   pr_table_t *namespace_tab;
 };
@@ -139,6 +144,8 @@ static const char *redis_strerror(pool *p, redisContext *ctx, int rerrno) {
   return err_text;
 }
 
+static int conn_restore(pr_redis_t *redis);
+
 static int conn_reconnect(pool *p, pr_redis_t *redis) {
   int xerrno = 0;
 #if defined(HAVE_HIREDIS_REDISRECONNECT)
@@ -160,14 +167,21 @@ static int conn_reconnect(pool *p, pr_redis_t *redis) {
 
     pr_trace_msg(trace_channel, 9, "attempt #%u to reconnect", i+1);
 
-    /* TODO: If we are using SSL, I think we might need to redo the
-     * redisInitiateSSL bit here as well, for an entirely new TCP connection.
-     */
     res = redisReconnect(redis->ctx);
     xerrno = errno;
+
     if (res == REDIS_OK) {
-      pr_trace_msg(trace_channel, 9, "attempt #%u to reconnect succeeded", i+1);
-      return 0;
+      /* This is an entirely new connection, thus we need to redo the TLS
+       * handshake, AUTH, and SELECT as well.
+       */
+      res = conn_restore(redis);
+      xerrno = errno;
+
+      if (res == 0) {
+        pr_trace_msg(trace_channel, 9, "attempt #%u to reconnect succeeded",
+          i+1);
+        return 0;
+      }
     }
 
     pr_trace_msg(trace_channel, 9, "attempt #%u to reconnect failed: %s",
@@ -711,6 +725,29 @@ static SSL *redis_ssl_init(SSL_CTX *ctx, const char *host) {
 
   return ssl;
 }
+
+static int redis_ssl_connect(pr_redis_t *redis, SSL_CTX *ssl_ctx,
+    const char *host) {
+  SSL *ssl;
+  int res;
+
+  ssl = redis_ssl_init(ssl_ctx, host);
+  if (ssl == NULL) {
+    errno = EPERM;
+    return -1;
+  }
+
+  /* Note: This SSL object will be freed by hiredis. */
+  res = redisInitiateSSL(redis->ctx, ssl);
+  if (res != REDIS_OK) {
+    pr_trace_msg(trace_channel, 3, "TLS handshake error with '%s': %s",
+      host != NULL ? host : "(Unix socket)", redis->ctx->errstr);
+    errno = EIO;
+    return -1;
+  }
+
+  return 0;
+}
 #endif /* PR_USE_REDIS_SSL */
 
 static pr_redis_t *make_redis_conn(pool *p, const char *host, int port,
@@ -794,8 +831,6 @@ static pr_redis_t *make_redis_conn(pool *p, const char *host, int port,
 #if defined(PR_USE_REDIS_SSL)
   if (use_ssl == TRUE) {
     SSL_CTX *ssl_ctx;
-    SSL *ssl;
-    int res;
 
     ssl_ctx = redis_ssl_ctx_init();
     if (ssl_ctx == NULL) {
@@ -811,32 +846,15 @@ static pr_redis_t *make_redis_conn(pool *p, const char *host, int port,
       SSL_CTX_set_info_callback(ssl_ctx, redis_ssl_info_cb);
     }
 
-    ssl = redis_ssl_init(ssl_ctx, uses_ip ? host : NULL);
-    if (ssl == NULL) {
-      SSL_CTX_free(ssl_ctx);
-      redisFree(redis->ctx);
-      redis->ctx = NULL;
-
-      destroy_pool(sub_pool);
-      errno = EPERM;
-      return NULL;
-    }
-
-    /* Note: This SSL object will be freed by hiredis. */
-    res = redisInitiateSSL(redis->ctx, ssl);
-    if (res != REDIS_OK) {
-      const char *err_text;
-
-      err_text = redis->ctx->errstr;
-      pr_trace_msg(trace_channel, 3,
-        "TLS handshake error with '%s:%d': %s", host, port, err_text);
+    if (redis_ssl_connect(redis, ssl_ctx, uses_ip ? host : NULL) < 0) {
+      xerrno = errno;
 
       SSL_CTX_free(ssl_ctx);
       redisFree(redis->ctx);
       redis->ctx = NULL;
 
       destroy_pool(sub_pool);
-      errno = EIO;
+      errno = xerrno;
       return NULL;
     }
 
@@ -2604,6 +2622,13 @@ int pr_redis_auth2(pr_redis_t *redis, const char *username,
 
   freeReplyObject(reply);
   destroy_pool(tmp_pool);
+
+  /* Remember these, in case we need to reconnect. */
+  if (redis->password != password) {
+    redis->username = pstrdup(redis->pool, username);
+    redis->password = pstrdup(redis->pool, password);
+  }
+
   return 0;
 }
 
@@ -2658,6 +2683,62 @@ int pr_redis_select(pr_redis_t *redis, const char *db_idx) {
 
   freeReplyObject(reply);
   destroy_pool(tmp_pool);
+
+  /* Remember this, in case we need to reconnect. */
+  if (redis->db_idx != db_idx) {
+    redis->db_idx = pstrdup(redis->pool, db_idx);
+  }
+
+  return 0;
+}
+
+/* Restore the state of the connection after a reconnect. */
+static int conn_restore(pr_redis_t *redis) {
+  int res = 0, xerrno;
+  unsigned long flags;
+
+  /* Any errors here must not lead to another, nested reconnect. */
+  flags = redis->flags;
+  redis->flags |= PR_REDIS_CONN_FL_NO_RECONNECT;
+
+#if defined(PR_USE_REDIS_SSL)
+  if (redis->ssl_ctx != NULL) {
+    const char *host = NULL;
+
+    if (redis->ctx->connection_type == REDIS_CONN_TCP) {
+      host = redis->ctx->tcp.host;
+    }
+
+    res = redis_ssl_connect(redis, redis->ssl_ctx, host);
+  }
+#endif /* PR_USE_REDIS_SSL */
+
+  if (res == 0) {
+    res = set_conn_options(redis);
+  }
+
+  if (res == 0 &&
+      redis->password != NULL) {
+    res = pr_redis_auth2(redis, redis->username, redis->password);
+  }
+
+  if (res == 0 &&
+      redis->db_idx != NULL) {
+    res = pr_redis_select(redis, redis->db_idx);
+  }
+
+  xerrno = errno;
+  redis->flags = flags;
+
+  if (res < 0) {
+    /* Make sure that this connection is not used as is, e.g. without TLS, or
+     * with the wrong database.
+     */
+    redis->ctx->err = REDIS_ERR_IO;
+    errno = xerrno;
+    return -1;
+  }
+
   return 0;
 }
 
