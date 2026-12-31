@@ -2961,9 +2961,12 @@ MODRET end_global(cmd_rec *cmd) {
 MODRET add_limit(cmd_rec *cmd) {
   register unsigned int i;
   config_rec *c = NULL;
-  int cargc, have_cdup = FALSE, have_xcup = FALSE, have_mkd = FALSE,
-    have_xmkd = FALSE, have_pwd = FALSE, have_xpwd = FALSE, have_rmd = FALSE,
-    have_xrmd = FALSE;
+  int cargc;
+  int have_cdup = FALSE, have_xcup = FALSE;
+  int have_cwd = FALSE, have_xcwd = FALSE;
+  int have_mkd = FALSE, have_xmkd = FALSE;
+  int have_pwd = FALSE, have_xpwd = FALSE;
+  int have_rmd = FALSE, have_xrmd = FALSE;
   void **cargv, **elts;
   array_header *list;
 
@@ -2996,6 +2999,7 @@ MODRET add_limit(cmd_rec *cmd) {
   /* Now iterate though the list, looking for the following commands:
    *
    *  CDUP/XCUP
+   *  CWD/XCWD
    *  MKD/XMKD
    *  PWD/XPWD
    *  RMD/XRMD
@@ -3011,6 +3015,12 @@ MODRET add_limit(cmd_rec *cmd) {
 
     } else if (strcasecmp(elts[i], C_XCUP) == 0) {
       have_xcup = TRUE;
+
+    } else if (strcasecmp(elts[i], C_CWD) == 0) {
+      have_cwd = TRUE;
+
+    } else if (strcasecmp(elts[i], C_XCWD) == 0) {
+      have_xcwd = TRUE;
 
     } else if (strcasecmp(elts[i], C_MKD) == 0) {
       have_mkd = TRUE;
@@ -3032,35 +3042,53 @@ MODRET add_limit(cmd_rec *cmd) {
     }
   }
 
-  if (have_cdup && !have_xcup) {
+  if (have_cdup == TRUE &&
+      have_xcup == FALSE) {
     *((char **) push_array(list)) = pstrdup(c->pool, C_XCUP);
   }
 
-  if (!have_cdup && have_xcup) {
+  if (have_cdup == FALSE &&
+      have_xcup == TRUE) {
     *((char **) push_array(list)) = pstrdup(c->pool, C_CDUP);
   }
 
-  if (have_mkd && !have_xmkd) {
+  if (have_cwd == TRUE &&
+      have_xcwd == FALSE) {
+    *((char **) push_array(list)) = pstrdup(c->pool, C_XCWD);
+  }
+
+  if (have_cwd == FALSE &&
+      have_xcwd == TRUE) {
+    *((char **) push_array(list)) = pstrdup(c->pool, C_CWD);
+  }
+
+  if (have_mkd == TRUE &&
+      have_xmkd == FALSE) {
     *((char **) push_array(list)) = pstrdup(c->pool, C_XMKD);
   }
 
-  if (!have_mkd && have_xmkd) {
+  if (have_mkd == FALSE &&
+      have_xmkd == TRUE) {
     *((char **) push_array(list)) = pstrdup(c->pool, C_MKD);
   }
 
-  if (have_pwd && !have_xpwd) {
+  if (have_pwd == TRUE &&
+      have_xpwd == FALSE) {
     *((char **) push_array(list)) = pstrdup(c->pool, C_XPWD);
   }
 
-  if (!have_pwd && have_xpwd) {
+  if (have_pwd == FALSE &&
+      have_xpwd == TRUE) {
     *((char **) push_array(list)) = pstrdup(c->pool, C_PWD);
   }
 
-  if (have_rmd && !have_xrmd) {
+  if (have_rmd == TRUE &&
+      have_xrmd == FALSE) {
     *((char **) push_array(list)) = pstrdup(c->pool, C_XRMD);
   }
 
-  if (!have_rmd && have_xrmd) {
+  if (have_rmd == FALSE &&
+      have_xrmd == TRUE) {
     *((char **) push_array(list)) = pstrdup(c->pool, C_RMD);
   }
 
