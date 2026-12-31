@@ -157,7 +157,14 @@ struct ban_data {
 static int ban_client_connected = FALSE;
 
 static struct ban_data *ban_lists = NULL;
+
+/* The BanEngine setting of the current session. */
 static int ban_engine = -1;
+
+/* The BanEngine setting of the "server config" section.  It also applies to
+ * the virtual hosts which do not have their own BanEngine setting.
+ */
+static int ban_engine_server = -1;
 
 /* Track whether "BanEngine on" was EVER seen in the configuration; see
  * Bug#3865.
@@ -2951,7 +2958,7 @@ MODRET set_banengine(cmd_rec *cmd) {
      cmd->server->config_type : CONF_ROOT);
 
   if (ctx_type == CONF_ROOT) {
-    /* If ban_engine has not been initialized yet, and this is the
+    /* If ban_engine_server has not been initialized yet, and this is the
      * "server config" section, we can do it here.  And even if the
      * previously initialized value is 0 ("BanEngine off"), if the
      * current value is 1 ("BanEngine on"), use it.  This can happen,
@@ -2959,12 +2966,12 @@ MODRET set_banengine(cmd_rec *cmd) {
      * config, in <IfClass> sections, for whitelisting.
      */
 
-    if (ban_engine == -1) {
-      ban_engine = engine;
+    if (ban_engine_server == -1) {
+      ban_engine_server = engine;
     }
 
     if (engine == TRUE) {
-      ban_engine = engine;
+      ban_engine_server = engine;
     }
   }
 
@@ -3655,6 +3662,7 @@ static void ban_mod_unload_ev(const void *event_data, void *user_data) {
     }
 
     ban_engine = -1;
+    ban_engine_server = -1;
   }
 }
 #endif /* PR_SHARED_MODULE */
@@ -4000,20 +4008,18 @@ static int ban_sess_init(void) {
   pr_event_register(&ban_module, "core.session-reinit", ban_sess_reinit_ev,
     NULL);
 
-  if (ban_engine != TRUE) {
-    return 0;
-  }
+  /* The BanEngine setting of this server, if any, takes precedence over that
+   * of the "server config" section.
+   */
+  ban_engine = ban_engine_server;
 
-  /* Check to see if the BanEngine directive is set to 'off'. */
   c = find_config(main_server->conf, CONF_PARAM, "BanEngine", FALSE);
   if (c != NULL) {
-    int use_bans;
+    ban_engine = *((int *) c->argv[0]);
+  }
 
-    use_bans = *((int *) c->argv[0]);
-    if (use_bans == FALSE) {
-      ban_engine = FALSE;
-      return 0;
-    }
+  if (ban_engine != TRUE) {
+    return 0;
   }
 
   c = find_config(main_server->conf, CONF_PARAM, "BanOptions", FALSE);
