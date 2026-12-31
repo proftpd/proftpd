@@ -137,6 +137,21 @@ my $TESTS = {
     test_class => [qw(forking)],
   },
 
+  tls_login_with_host_before_sni_mismatch => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
+  tls_login_with_host_before_sni_matching => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
+  tls_login_with_host_without_sni => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
   tls_login_with_sni_port_zero_issue932 => {
     order => ++$order,
     test_class => [qw(bug forking)],
@@ -3701,7 +3716,7 @@ EOC
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
 
-  test_cleanup($setup->{log_file}, $ex);
+  test_cleanup($setup, $ex);
 }
 
 sub tls_login_with_sni_ignored_issue850 {
@@ -4585,6 +4600,820 @@ EOC
   # Stop server
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_login_with_host_before_sni_mismatch {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $ec_cert_file = File::Spec->rel2abs('t/etc/modules/mod_tls/ec-server-cert.pem');
+  my $ec_ca_file = File::Spec->rel2abs('t/etc/modules/mod_tls/ec-ca.pem');
+
+  # Use RSA certs for our name-based vhost, to test that the HOST/SNI vhost
+  # switching is working as expected.
+  my $rsa_cert_file = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $rsa_ca_file = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'binding:30 tls:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    DefaultServer => 'off',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  my $host = 'castaglia';
+
+  # Configure a name-based <VirtualHost> for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<VirtualHost 127.0.0.1>
+  ServerName "Alias-based ProFTPD"
+  ServerAlias $host
+  Port $port
+
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSRSACertificateFile $rsa_cert_file
+    TLSCACertificateFile $rsa_ca_file
+    TLSOptions EnableDiags
+  </IfModule>
+
+  <Limit LOGIN>
+    DenyUser $setup->{user}
+  </Limit>
+</VirtualHost>
+
+<VirtualHost 127.0.0.1>
+  ServerName "Name-based ProFTPD"
+  ServerAlias default
+  Port $port
+
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSECCertificateFile $ec_cert_file
+    TLSCACertificateFile $ec_ca_file
+    TLSOptions EnableDiags
+    TLSProtocol TLSv1.2
+  </IfModule>
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      # For this test case, we deliberately want to use different names for
+      # the FTP HOST command vs the TLS SNI.
+
+      my $client_opts = {
+        PeerAddr => '127.0.0.1',
+        PeerPort => $port,
+        Proto => 'tcp',
+        Type => SOCK_STREAM,
+        Timeout => 5,
+      };
+
+      my $ssl_opts = {
+        SSL_ca_file => $rsa_ca_file,
+        SSL_hostname => $host,
+
+        # Disable verification of the CN in the server cert
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+        SSL_verifycn_scheme => 'none',
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $IO::Socket::SSL::DEBUG = 3;
+      }
+
+      my $client = IO::Socket::INET->new(%$client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      # Read the banner
+      my $banner = <$client>;
+      $banner =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received banner: $banner\n";
+      }
+
+      my $cmd = "HOST default\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      my $resp = <$client>;
+      $resp =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp\n";
+      }
+
+      my $expected = '220 .*? \(Name-based ProFTPD\) .*?';
+      $self->assert(qr/$expected/, $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "AUTH TLS\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      $resp =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp\n";
+      }
+
+      $expected = '234 AUTH TLS successful';
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      # This should fail due to the HOST/SNI name mismatch.
+      my $res = IO::Socket::SSL->start_SSL($client, $ssl_opts);
+      if ($res) {
+        die("TLS handshake succeeded unexpectedly");
+      }
+
+      $client->close();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $ok = 0;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /SNI .*? does not match HOST .*? rejecting SSL\/TLS connection/) {
+          $ok = 1;
+          last;
+        }
+      }
+
+      close($fh);
+      $self->assert($ok, test_msg("Did not see expected TLSLog message"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_login_with_host_before_sni_matching {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  my $ec_cert_file = File::Spec->rel2abs('t/etc/modules/mod_tls/ec-server-cert.pem');
+  my $ec_ca_file = File::Spec->rel2abs('t/etc/modules/mod_tls/ec-ca.pem');
+
+  # Use RSA certs for our name-based vhost, to test that the HOST/SNI vhost
+  # switching is working as expected.
+  my $rsa_cert_file = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $rsa_ca_file = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'binding:30 tls:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    DefaultServer => 'off',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  my $host = 'castaglia';
+
+  # Configure a name-based <VirtualHost> for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<VirtualHost 127.0.0.1>
+  ServerName "Alias-based ProFTPD"
+  ServerAlias $host
+  Port $port
+
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSRSACertificateFile $rsa_cert_file
+    TLSCACertificateFile $rsa_ca_file
+    TLSOptions EnableDiags
+  </IfModule>
+</VirtualHost>
+
+<VirtualHost 127.0.0.1>
+  ServerName "Name-based ProFTPD"
+  ServerAlias default
+  Port $port
+
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSECCertificateFile $ec_cert_file
+    TLSCACertificateFile $ec_ca_file
+    TLSOptions EnableDiags
+    TLSProtocol TLSv1.2
+  </IfModule>
+
+  <Limit LOGIN>
+    DenyUser $setup->{user}
+  </Limit>
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      my $client_opts = {
+        PeerAddr => '127.0.0.1',
+        PeerPort => $port,
+        Proto => 'tcp',
+        Type => SOCK_STREAM,
+        Timeout => 5,
+      };
+
+      my $ssl_opts = {
+        SSL_ca_file => $rsa_ca_file,
+        SSL_hostname => $host,
+
+        # Disable verification of the CN in the server cert
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
+        SSL_verifycn_scheme => 'none',
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $IO::Socket::SSL::DEBUG = 3;
+      }
+
+      my $client = IO::Socket::INET->new(%$client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      # Read the banner
+      my $banner = <$client>;
+      $banner =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received banner: $banner\n";
+      }
+
+      my $cmd = "HOST $host\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      my $resp = <$client>;
+      $resp =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp\n";
+      }
+
+      my $expected = '220 .*? \(Alias-based ProFTPD\) .*?';
+      $self->assert(qr/$expected/, $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "AUTH TLS\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      $resp =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp\n";
+      }
+
+      $expected = '234 AUTH TLS successful';
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      # This should succeed, since the named HOST/SNI host uses an RSA server
+      # cert from our trusted RSA CA.
+      my $res = IO::Socket::SSL->start_SSL($client, $ssl_opts);
+      unless ($res) {
+        die("TLS handshake failed: " . IO::Socket::SSL::errstr());
+      }
+
+      $cmd = "USER $setup->{user}\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      $resp =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp\n";
+      }
+
+      $expected = "331 Password required for $setup->{user}";
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "PASS $setup->{passwd}\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: PASS ...\n";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      $resp =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp\n";
+      }
+
+      $expected = "230 User $setup->{user} logged in";
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "QUIT\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      $resp =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp\n";
+      }
+
+      $client->close();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub tls_login_with_host_without_sni {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'tls');
+
+  # Use RSA and EC certs for our name-based vhost, to test that the HOST/SNI
+  # vhost switching is working as expected.
+
+  my $ec_server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/ec-server-cert.pem');
+  my $ec_ca = File::Spec->rel2abs('t/etc/modules/mod_tls/ec-ca.pem');
+
+  my $rsa_client_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/client-cert.pem');
+  my $rsa_server_cert = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+  my $rsa_ca = File::Spec->rel2abs('t/etc/modules/mod_tls/ca-cert.pem');
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'binding:30 tls:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    DefaultServer => 'off',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_tls.c' => {
+        TLSEngine => 'on',
+        TLSLog => $setup->{log_file},
+        TLSRequired => 'on',
+        TLSRSACertificateFile => $rsa_server_cert,
+        TLSCACertificateFile => $rsa_ca,
+        TLSOptions => 'EnableDiags',
+        TLSProtocol => 'TLSv1.2',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  my $host = 'castaglia';
+
+  # Configure a name-based <VirtualHost> for our testing.
+  if (open(my $fh, ">> $setup->{config_file}")) {
+    print $fh <<EOC;
+<VirtualHost 127.0.0.1>
+  ServerName "Alias-based ProFTPD"
+  ServerAlias $host
+  Port $port
+
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSECCertificateFile $ec_server_cert
+    TLSCACertificateFile $ec_ca
+    TLSOptions EnableDiags
+    TLSProtocol TLSv1.2
+    TLSVerifyClient on
+  </IfModule>
+</VirtualHost>
+
+<VirtualHost 127.0.0.1>
+  ServerName "Name-based ProFTPD"
+  ServerAlias default
+  Port $port
+
+  AuthUserFile $setup->{auth_user_file}
+  AuthGroupFile $setup->{auth_group_file}
+  AuthOrder mod_auth_file.c
+  TransferLog none
+  WtmpLog off
+
+  <IfModule mod_delay.c>
+    DelayEngine off
+  </IfModule>
+
+  <IfModule mod_tls.c>
+    TLSEngine on
+    TLSLog $setup->{log_file}
+    TLSRequired on
+    TLSECCertificateFile $ec_server_cert
+    TLSCACertificateFile $ec_ca
+    TLSOptions EnableDiags
+    TLSProtocol TLSv1.2
+  </IfModule>
+
+  <Limit LOGIN>
+    DenyUser $setup->{user}
+  </Limit>
+</VirtualHost>
+EOC
+    unless (close($fh)) {
+      die("Can't write $setup->{config_file}: $!");
+    }
+
+  } else {
+    die("Can't open $setup->{config_file}: $!");
+  }
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  require Net::FTPSSL;
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      # Suppress annoying warning from IO::Socket::SSL.
+      local $SIG{__WARN__} = sub {
+        my $msg = shift;
+        warn $msg unless $msg =~ /^Use of uninitialized value.*at .*IO\/Socket\/SSL\.pm/;
+      };
+
+      my $client_opts = {
+        PeerAddr => '127.0.0.1',
+        PeerPort => $port,
+        Proto => 'tcp',
+        Type => SOCK_STREAM,
+        Timeout => 5,
+      };
+
+      # For this case, we do not provide TLS SNI.
+
+      my $ssl_opts = {
+        SSL_ca_file => $ec_ca,
+
+        # Deliberate configure a mismatched client cert, for the named
+        # vhost; if it is accepted, that is the bug.
+        SSL_cert_file => $rsa_client_cert,
+        SSL_key_file => $rsa_client_cert,
+
+        SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_NONE(),
+      };
+
+      if ($ENV{TEST_VERBOSE}) {
+        $IO::Socket::SSL::DEBUG = 3;
+      }
+
+      my $client = IO::Socket::INET->new(%$client_opts);
+      unless ($client) {
+        die("Can't connect to FTPS server: " . IO::Socket::SSL::errstr());
+      }
+
+      # Read the banner
+      my $banner = <$client>;
+      $banner =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received banner: $banner\n";
+      }
+
+      my $cmd = "HOST $host\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      my $resp = <$client>;
+      $resp =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp\n";
+      }
+
+      my $expected = '220 .*? \(Alias-based ProFTPD\) .*?';
+      $self->assert(qr/$expected/, $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      $cmd = "AUTH TLS\r\n";
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Sending command: $cmd";
+      }
+      $client->print($cmd);
+      $client->flush();
+
+      $resp = <$client>;
+      $resp =~ s/\r?\n$//;
+      if ($ENV{TEST_VERBOSE}) {
+        print STDOUT "# Received response: $resp\n";
+      }
+
+      $expected = '234 AUTH TLS successful';
+      $self->assert($expected eq $resp,
+        test_msg("Expected response '$expected', got '$resp'"));
+
+      # This should succeed, since the named HOST/SNI host uses an RSA server
+      # cert from our trusted RSA CA.
+      my $res = IO::Socket::SSL->start_SSL($client, $ssl_opts);
+      if ($res) {
+        die("TLS handshake succeeded unexpectedly");
+      }
+
+      $client->close();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      my $ok = 0;
+
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($ENV{TEST_VERBOSE}) {
+          print STDERR "# $line\n";
+        }
+
+        if ($line =~ /SSL\/TLS alert fatal: unknown CA/) {
+          $ok = 1;
+          last;
+        }
+      }
+
+      close($fh);
+      $self->assert($ok, test_msg("Did not see expected TLSLog message"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
 
   test_cleanup($setup, $ex);
 }
