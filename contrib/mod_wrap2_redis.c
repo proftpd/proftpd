@@ -426,25 +426,40 @@ static int redistab_sess_init(void) {
   c = find_config(main_server->conf, CONF_PARAM, "RedisSentinel", FALSE);
   if (c != NULL) {
     array_header *sentinels;
-    const char *name;
+    const char *name, *ssl_cacert, *ssl_cert, *ssl_key;
+    int use_ssl, verify_identity;
 
     sentinels = c->argv[0];
     name = c->argv[1];
+    use_ssl = *((int *) c->argv[2]);
+    ssl_cacert = c->argv[3];
+    ssl_cert = c->argv[4];
+    ssl_key = c->argv[5];
+    verify_identity = *((int *) c->argv[6]);
 
-    (void) redis_set_sentinels(sentinels, name);
+    (void) redis_set_sentinels2(sentinels, name, use_ssl, ssl_cacert, ssl_cert,
+      ssl_key, verify_identity);
   }
 
   c = find_config(main_server->conf, CONF_PARAM, "RedisServer", FALSE);
   if (c != NULL) {
-    const char *server, *password, *db_idx;
-    int port;
+    const char *server, *username, *password, *db_idx, *ssl_cacert,
+      *ssl_cert, *ssl_key;
+    int port, use_ssl, verify_identity;
 
     server = c->argv[0];
     port = *((int *) c->argv[1]);
-    password = c->argv[2];
-    db_idx = c->argv[3];
+    username = c->argv[2];
+    password = c->argv[3];
+    db_idx = c->argv[4];
+    use_ssl = *((int *) c->argv[5]);
+    ssl_cacert = c->argv[6];
+    ssl_cert = c->argv[7];
+    ssl_key = c->argv[8];
+    verify_identity = *((int *) c->argv[9]);
 
-    (void) redis_set_server(server, port, 0UL, password, db_idx);
+    (void) redis_set_server3(server, port, 0UL, username, password, db_idx,
+      use_ssl, ssl_cacert, ssl_cert, ssl_key, verify_identity);
   }
 
   c = find_config(main_server->conf, CONF_PARAM, "RedisTimeouts", FALSE);

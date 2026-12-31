@@ -61,6 +61,11 @@ my $TESTS = {
     test_class => [qw(forking)],
   },
 
+  wrap2_redis_deny_list_server_params => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
   wrap2_redis_deny_list_ipv4_netmask => {
     order => ++$order,
     test_class => [qw(forking)],
@@ -162,6 +167,7 @@ sub provision_redis {
   my $denied = shift;
   my $use_set = shift;
   $use_set = 0 unless defined($use_set);
+  my $db_idx = shift;
 
   require Redis;
   my $redis = Redis->new(
@@ -169,6 +175,10 @@ sub provision_redis {
     reconnect => 5,
     every => 250_000
   );
+
+  if (defined($db_idx)) {
+    $redis->select($db_idx);
+  }
 
   $redis->del($allowed_key, $denied_key);
 
@@ -1259,6 +1269,116 @@ sub wrap2_redis_deny_set_ip_addr {
   };
   if ($@) {
     $ex = $@;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub wrap2_redis_deny_list_server_params {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'wrap2');
+
+  my $redis_server = '127.0.0.1:6379';
+  if ($ENV{REDIS_SERVER}) {
+    $redis_server = $ENV{REDIS_SERVER};
+  }
+
+  # Create the deny list only in database 3, not in the default database.
+  my $db_idx = 3;
+  my $allowed_key = 'ftpallow';
+  my $denied_key = 'ftpdeny';
+  provision_redis($redis_server, $allowed_key, [], $denied_key, []);
+  provision_redis($redis_server, $allowed_key, [], $denied_key, [qw(ALL)], 0,
+    $db_idx);
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+    TraceLog => $setup->{log_file},
+    Trace => 'redis:20 wrap2:20',
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_redis.c' => {
+        RedisEngine => 'on',
+        RedisServer => "$redis_server \"\" \"\" $db_idx",
+        RedisLog => $setup->{log_file},
+      },
+
+      'mod_wrap2_redis.c' => {
+        WrapEngine => 'on',
+        WrapTables => "redis:/list:$allowed_key redis:/list:$denied_key",
+        WrapLog => $setup->{log_file},
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      eval { $client->login($setup->{user}, $setup->{passwd}) };
+      unless ($@) {
+        die("Login succeeded unexpectedly");
+      }
+
+      my $resp_code = $client->response_code();
+      my $resp_msg = $client->response_msg();
+
+      my $expected = 530;
+      $self->assert($expected == $resp_code,
+        "Expected response code $expected, got $resp_code");
+
+      $expected = "Access denied";
+      $self->assert($expected eq $resp_msg,
+        "Expected response message '$expected', got '$resp_msg'");
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
   }
 
   # Stop server

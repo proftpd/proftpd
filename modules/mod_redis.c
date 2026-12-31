@@ -1122,6 +1122,12 @@ MODRET set_redisserver(cmd_rec *cmd) {
     }
   }
 
+  /* Usernames were not always supported; a single credential is the password. */
+  if (opts_idx == 3) {
+    password = username;
+    username = NULL;
+  }
+
   /* Handle the optional SSL/TLS settings, too. */
   for (i = opts_idx; i < cmd->argc; i++) {
     if (strncmp(cmd->argv[i], "ssl:", 4) == 0) {
