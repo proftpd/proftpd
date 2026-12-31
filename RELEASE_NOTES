@@ -9,6 +9,10 @@ ChangeLog files.
 1.3.10rc8
 ----------
 
+  + Apply <Limit> policies for FTP commands with legacy "X" variants to those
+    variant commands
+
+
   + Changed Directives
 
       RedisServer ssl-verify-identity:true

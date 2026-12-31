@@ -2959,12 +2959,9 @@ MODRET end_global(cmd_rec *cmd) {
 }
 
 MODRET add_limit(cmd_rec *cmd) {
-  register unsigned int i;
   config_rec *c = NULL;
-  int cargc, have_cdup = FALSE, have_xcup = FALSE, have_mkd = FALSE,
-    have_xmkd = FALSE, have_pwd = FALSE, have_xpwd = FALSE, have_rmd = FALSE,
-    have_xrmd = FALSE;
-  void **cargv, **elts;
+  int cargc;
+  void **cargv;
   array_header *list;
 
   if (cmd->argc < 2) {
@@ -2991,77 +2988,6 @@ MODRET add_limit(cmd_rec *cmd) {
         *((char **) push_array(list)) = pstrdup(c->pool, ent);
       }
     }
-  }
-
-  /* Now iterate though the list, looking for the following commands:
-   *
-   *  CDUP/XCUP
-   *  MKD/XMKD
-   *  PWD/XPWD
-   *  RMD/XRMD
-   *
-   * If we see one of these without its counterpart, automatically add
-   * the counterpart (see Bug#3077).
-   */
-
-  elts = list->elts;
-  for (i = 0; i < list->nelts; i++) {
-    if (strcasecmp(elts[i], C_CDUP) == 0) {
-      have_cdup = TRUE;
-
-    } else if (strcasecmp(elts[i], C_XCUP) == 0) {
-      have_xcup = TRUE;
-
-    } else if (strcasecmp(elts[i], C_MKD) == 0) {
-      have_mkd = TRUE;
-
-    } else if (strcasecmp(elts[i], C_XMKD) == 0) {
-      have_xmkd = TRUE;
-
-    } else if (strcasecmp(elts[i], C_PWD) == 0) {
-      have_pwd = TRUE;
-
-    } else if (strcasecmp(elts[i], C_XPWD) == 0) {
-      have_xpwd = TRUE;
-
-    } else if (strcasecmp(elts[i], C_RMD) == 0) {
-      have_rmd = TRUE;
-
-    } else if (strcasecmp(elts[i], C_XRMD) == 0) {
-      have_xrmd = TRUE;
-    }
-  }
-
-  if (have_cdup && !have_xcup) {
-    *((char **) push_array(list)) = pstrdup(c->pool, C_XCUP);
-  }
-
-  if (!have_cdup && have_xcup) {
-    *((char **) push_array(list)) = pstrdup(c->pool, C_CDUP);
-  }
-
-  if (have_mkd && !have_xmkd) {
-    *((char **) push_array(list)) = pstrdup(c->pool, C_XMKD);
-  }
-
-  if (!have_mkd && have_xmkd) {
-    *((char **) push_array(list)) = pstrdup(c->pool, C_MKD);
-  }
-
-  if (have_pwd && !have_xpwd) {
-    *((char **) push_array(list)) = pstrdup(c->pool, C_XPWD);
-  }
-
-  if (!have_pwd && have_xpwd) {
-    *((char **) push_array(list)) = pstrdup(c->pool, C_PWD);
-  }
-
-  if (have_rmd && !have_xrmd) {
-    *((char **) push_array(list)) = pstrdup(c->pool, C_XRMD);
-  }
-
-  if (!have_rmd && have_xrmd) {
-    *((char **) push_array(list)) = pstrdup(c->pool, C_RMD);
   }
 
   c->argc = list->nelts;
@@ -3833,7 +3759,7 @@ MODRET core_log_quit(cmd_rec *cmd) {
   return PR_HANDLED(cmd);
 }
 
-MODRET core_pwd(cmd_rec *cmd) {
+static modret_t *core_printwd(cmd_rec *cmd, char *alt_cmd_name) {
   CHECK_CMD_ARGS(cmd, 1);
 
   if (!dir_check(cmd->tmp_pool, cmd, cmd->group, session.vwd, NULL)) {
@@ -3849,10 +3775,41 @@ MODRET core_pwd(cmd_rec *cmd) {
     return PR_ERROR(cmd);
   }
 
+  if (alt_cmd_name != NULL) {
+    int res;
+    char *cmd_name;
+
+    cmd_name = cmd->argv[0];
+    pr_cmd_set_name(cmd, alt_cmd_name);
+    res = dir_check(cmd->tmp_pool, cmd, cmd->group, session.vwd, NULL);
+    pr_cmd_set_name(cmd, cmd_name);
+
+    if (res == 0) {
+      int xerrno = EACCES;
+
+      pr_log_debug(DEBUG7, "%s command denied by <Limit> configuration",
+        (char *) cmd->argv[0]);
+      pr_response_add_err(R_550, "%s: %s", (char *) cmd->argv[0],
+        strerror(xerrno));
+
+      pr_cmd_set_errno(cmd, xerrno);
+      errno = xerrno;
+      return PR_ERROR(cmd);
+    }
+  }
+
   pr_response_add(R_257, _("\"%s\" is the current directory"),
     quote_dir(cmd->tmp_pool, pr_fs_encode_path(cmd->tmp_pool, session.vwd)));
 
   return PR_HANDLED(cmd);
+}
+
+MODRET core_pwd(cmd_rec *cmd) {
+  return core_printwd(cmd, NULL);
+}
+
+MODRET core_xpwd(cmd_rec *cmd) {
+  return core_printwd(cmd, C_PWD);
 }
 
 MODRET core_pasv(cmd_rec *cmd) {
@@ -5527,9 +5484,9 @@ int core_chmod(cmd_rec *cmd, const char *path, mode_t mode) {
   return pr_fsio_chmod(path, mode);
 }
 
-MODRET core_chdir(cmd_rec *cmd, char *ndir) {
+static modret_t *core_chdir(cmd_rec *cmd, char *ndir, char *alt_cmd_name) {
   char *dir, *orig_dir, *cdir;
-  int allowed_access = TRUE, xerrno = 0;
+  int allowed_access = TRUE, limit_allowed_access = TRUE, xerrno = 0;
   config_rec *c = NULL, *cdpath;
   unsigned char show_symlinks = TRUE, *ptr = NULL;
   struct stat st;
@@ -5546,13 +5503,25 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
 
     dir = dir_realpath(cmd->tmp_pool, ndir);
     if (dir == NULL) {
+      allowed_access = FALSE;
       use_cdpath = TRUE;
     }
 
     if (use_cdpath == FALSE) {
-      allowed_access = dir_check_full(cmd->tmp_pool, cmd, cmd->group, dir,
+      limit_allowed_access = dir_check_full(cmd->tmp_pool, cmd, cmd->group, dir,
         NULL);
-      if (allowed_access == FALSE) {
+      if (limit_allowed_access == TRUE &&
+          alt_cmd_name != NULL) {
+        char *cmd_name;
+
+        cmd_name = cmd->argv[0];
+        pr_cmd_set_name(cmd, alt_cmd_name);
+        limit_allowed_access = dir_check_full(cmd->tmp_pool, cmd, cmd->group,
+          dir, NULL);
+        pr_cmd_set_name(cmd, cmd_name);
+      }
+
+      if (limit_allowed_access == FALSE) {
         use_cdpath = TRUE;
       }
     }
@@ -5560,13 +5529,15 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
     if (use_cdpath == FALSE &&
         pr_fsio_chdir(dir, 0) < 0) {
       xerrno = errno;
+      allowed_access = FALSE;
       use_cdpath = TRUE;
     }
 
     if (use_cdpath == TRUE) {
-      for (cdpath = find_config(main_server->conf, CONF_PARAM, "CDPath", TRUE);
-          cdpath != NULL;
-          cdpath = find_config_next(cdpath, cdpath->next, CONF_PARAM, "CDPath", TRUE)) {
+      cdpath = find_config(main_server->conf, CONF_PARAM, "CDPath", TRUE);
+      while (cdpath != NULL) {
+        pr_signals_handle();
+
         cdir = palloc(cmd->tmp_pool, strlen(cdpath->argv[0]) + strlen(ndir) + 2);
         pr_snprintf(cdir, strlen(cdpath->argv[0]) + strlen(ndir) + 2,
                  "%s%s%s", (char *) cdpath->argv[0],
@@ -5574,19 +5545,25 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
                  ndir);
         dir = dir_realpath(cmd->tmp_pool, cdir);
 
-        if (dir &&
+        if (dir != NULL &&
             dir_check_full(cmd->tmp_pool, cmd, cmd->group, dir, NULL) &&
             pr_fsio_chdir(dir, 0) == 0) {
+          allowed_access = TRUE;
+          limit_allowed_access = TRUE;
           break;
         }
+
+        cdpath = find_config_next(cdpath, cdpath->next, CONF_PARAM, "CDPath",
+          TRUE);
       }
 
-      if (cdpath == FALSE) {
+      if (allowed_access == FALSE ||
+          limit_allowed_access == FALSE) {
         if (xerrno == 0) {
           xerrno = errno;
         }
 
-        if (allowed_access == FALSE) {
+        if (limit_allowed_access == FALSE) {
           pr_log_debug(DEBUG8, "%s command denied by <Limit> configuration",
             (char *) cmd->argv[0]);
         }
@@ -5605,28 +5582,41 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
     /* Virtualize the chdir */
     ndir = dir_canonical_vpath(cmd->tmp_pool, ndir);
     dir = dir_realpath(cmd->tmp_pool, ndir);
-
     if (dir == NULL) {
+      allowed_access = FALSE;
       use_cdpath = TRUE;
     }
 
     if (use_cdpath == FALSE) {
-      allowed_access = dir_check_full(cmd->tmp_pool, cmd, cmd->group, dir,
+      limit_allowed_access = dir_check_full(cmd->tmp_pool, cmd, cmd->group, dir,
         NULL);
-      if (allowed_access == FALSE) {
+      if (limit_allowed_access == TRUE &&
+          alt_cmd_name != NULL) {
+        char *cmd_name;
+
+        cmd_name = cmd->argv[0];
+        pr_cmd_set_name(cmd, alt_cmd_name);
+        limit_allowed_access = dir_check_full(cmd->tmp_pool, cmd, cmd->group,
+          dir, NULL);
+        pr_cmd_set_name(cmd, cmd_name);
+      }
+
+      if (limit_allowed_access == FALSE) {
         use_cdpath = TRUE;
       }
     }
 
     if (use_cdpath == FALSE &&
         pr_fsio_chdir_canon(ndir, 1) < 0) {
+      allowed_access = FALSE;
       use_cdpath = TRUE;
     }
 
     if (use_cdpath == TRUE) {
-      for (cdpath = find_config(main_server->conf, CONF_PARAM, "CDPath", TRUE);
-          cdpath != NULL;
-          cdpath = find_config_next(cdpath, cdpath->next, CONF_PARAM, "CDPath", TRUE)) {
+      cdpath = find_config(main_server->conf, CONF_PARAM, "CDPath", TRUE);
+      while (cdpath != NULL) {
+        pr_signals_handle();
+
         cdir = palloc(cmd->tmp_pool, strlen(cdpath->argv[0]) + strlen(ndir) + 2);
         pr_snprintf(cdir, strlen(cdpath->argv[0]) + strlen(ndir) + 2,
                  "%s%s%s", (char *) cdpath->argv[0],
@@ -5635,19 +5625,25 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
         ndir = dir_canonical_vpath(cmd->tmp_pool, cdir);
         dir = dir_realpath(cmd->tmp_pool, ndir);
 
-        if (dir &&
+        if (dir != NULL &&
             dir_check_full(cmd->tmp_pool, cmd, cmd->group, dir, NULL) &&
             pr_fsio_chdir_canon(ndir, 1) != -1) {
+          allowed_access = TRUE;
+          limit_allowed_access = TRUE;
           break;
         }
+
+        cdpath = find_config_next(cdpath, cdpath->next, CONF_PARAM, "CDPath",
+          TRUE);
       }
 
-      if (cdpath == NULL) {
+      if (allowed_access == FALSE ||
+          limit_allowed_access == FALSE) {
         if (xerrno == 0) {
           xerrno = errno;
         }
 
-        if (allowed_access == FALSE) {
+        if (limit_allowed_access == FALSE) {
           pr_log_debug(DEBUG8, "%s command denied by <Limit> configuration",
             (char *) cmd->argv[0]);
         }
@@ -5757,7 +5753,7 @@ MODRET core_chdir(cmd_rec *cmd, char *ndir) {
   return PR_HANDLED(cmd);
 }
 
-MODRET core_rmd(cmd_rec *cmd) {
+static modret_t *core_rmdir(cmd_rec *cmd, char *alt_cmd_name) {
   int res;
   char *decoded_path, *dir;
   pr_error_t *err = NULL;
@@ -5828,6 +5824,27 @@ MODRET core_rmd(cmd_rec *cmd) {
     return PR_ERROR(cmd);
   }
 
+  if (alt_cmd_name != NULL) {
+    char *cmd_name;
+
+    cmd_name = cmd->argv[0];
+    pr_cmd_set_name(cmd, alt_cmd_name);
+    res = dir_check_canon(cmd->tmp_pool, cmd, cmd->group, dir, NULL);
+    pr_cmd_set_name(cmd, cmd_name);
+
+    if (res == 0) {
+      int xerrno = EACCES;
+
+      pr_log_debug(DEBUG8, "%s command denied by <Limit> configuration",
+        (char *) cmd->argv[0]);
+      pr_response_add_err(R_550, "%s: %s", cmd->arg, strerror(xerrno));
+
+      pr_cmd_set_errno(cmd, xerrno);
+      errno = xerrno;
+      return PR_ERROR(cmd);
+    }
+  }
+
   res = pr_fsio_rmdir_with_error(cmd->pool, dir, &err);
   if (res < 0) {
     int xerrno = errno;
@@ -5862,7 +5879,15 @@ MODRET core_rmd(cmd_rec *cmd) {
   return PR_HANDLED(cmd);
 }
 
-MODRET core_mkd(cmd_rec *cmd) {
+MODRET core_rmd(cmd_rec *cmd) {
+  return core_rmdir(cmd, NULL);
+}
+
+MODRET core_xrmd(cmd_rec *cmd) {
+  return core_rmdir(cmd, C_RMD);
+}
+
+static modret_t *core_mkdir(cmd_rec *cmd, char *alt_cmd_name) {
   int res;
   char *decoded_path, *dir;
 
@@ -5943,6 +5968,27 @@ MODRET core_mkd(cmd_rec *cmd) {
     return PR_ERROR(cmd);
   }
 
+  if (alt_cmd_name != NULL) {
+    char *cmd_name;
+
+    cmd_name = cmd->argv[0];
+    pr_cmd_set_name(cmd, alt_cmd_name);
+    res = dir_check_canon(cmd->tmp_pool, cmd, cmd->group, dir, NULL);
+    pr_cmd_set_name(cmd, cmd_name);
+
+    if (res == 0) {
+      int xerrno = EACCES;
+
+      pr_log_debug(DEBUG8, "%s command denied by <Limit> configuration",
+        (char *) cmd->argv[0]);
+      pr_response_add_err(R_550, "%s: %s", cmd->arg, strerror(xerrno));
+
+      pr_cmd_set_errno(cmd, xerrno);
+      errno = xerrno;
+      return PR_ERROR(cmd);
+    }
+  }
+
   res = pr_fsio_smkdir(cmd->tmp_pool, dir, 0777, session.fsuid, session.fsgid);
   if (res < 0 &&
       errno != EEXIST) {
@@ -5966,6 +6012,14 @@ MODRET core_mkd(cmd_rec *cmd) {
   return PR_HANDLED(cmd);
 }
 
+MODRET core_mkd(cmd_rec *cmd) {
+  return core_mkdir(cmd, NULL);
+}
+
+MODRET core_xmkd(cmd_rec *cmd) {
+  return core_mkdir(cmd, C_MKD);
+}
+
 MODRET core_cwd(cmd_rec *cmd) {
   char *decoded_path;
   CHECK_CMD_MIN_ARGS(cmd, 2);
@@ -5985,12 +6039,39 @@ MODRET core_cwd(cmd_rec *cmd) {
     return PR_ERROR(cmd);
   }
 
-  return core_chdir(cmd, decoded_path);
+  return core_chdir(cmd, decoded_path, NULL);
+}
+
+MODRET core_xcwd(cmd_rec *cmd) {
+  char *decoded_path;
+  CHECK_CMD_MIN_ARGS(cmd, 2);
+
+  decoded_path = pr_fs_decode_path2(cmd->tmp_pool, cmd->arg,
+    FSIO_DECODE_FL_TELL_ERRORS);
+  if (decoded_path == NULL) {
+    int xerrno = errno;
+
+    pr_log_debug(DEBUG8, "'%s' failed to decode properly: %s", cmd->arg,
+      strerror(xerrno));
+    pr_response_add_err(R_550, _("%s: Illegal character sequence in filename"),
+      cmd->arg);
+
+    pr_cmd_set_errno(cmd, xerrno);
+    errno = xerrno;
+    return PR_ERROR(cmd);
+  }
+
+  return core_chdir(cmd, decoded_path, C_CWD);
 }
 
 MODRET core_cdup(cmd_rec *cmd) {
   CHECK_CMD_ARGS(cmd, 1);
-  return core_chdir(cmd, "..");
+  return core_chdir(cmd, "..", NULL);
+}
+
+MODRET core_xcup(cmd_rec *cmd) {
+  CHECK_CMD_ARGS(cmd, 1);
+  return core_chdir(cmd, "..", C_CDUP);
 }
 
 /* Returns the modification time of a file, as per RFC3659. */
@@ -7759,15 +7840,15 @@ static cmdtable core_cmdtab[] = {
   { CMD, C_EPSV, G_NONE,  core_epsv,	TRUE,	FALSE, CL_MISC },
   { CMD, C_SYST, G_NONE,  core_syst,	FALSE,	FALSE, CL_INFO },
   { CMD, C_PWD,	 G_DIRS,  core_pwd,	TRUE,	FALSE, CL_INFO|CL_DIRS },
-  { CMD, C_XPWD, G_DIRS,  core_pwd,	TRUE,	FALSE, CL_INFO|CL_DIRS },
+  { CMD, C_XPWD, G_DIRS,  core_xpwd,	TRUE,	FALSE, CL_INFO|CL_DIRS },
   { CMD, C_CWD,	 G_DIRS,  core_cwd,	TRUE,	FALSE, CL_DIRS },
-  { CMD, C_XCWD, G_DIRS,  core_cwd,	TRUE,	FALSE, CL_DIRS },
+  { CMD, C_XCWD, G_DIRS,  core_xcwd,	TRUE,	FALSE, CL_DIRS },
   { CMD, C_MKD,	 G_WRITE, core_mkd,	TRUE,	FALSE, CL_DIRS|CL_WRITE },
-  { CMD, C_XMKD, G_WRITE, core_mkd,	TRUE,	FALSE, CL_DIRS|CL_WRITE },
+  { CMD, C_XMKD, G_WRITE, core_xmkd,	TRUE,	FALSE, CL_DIRS|CL_WRITE },
   { CMD, C_RMD,	 G_WRITE, core_rmd,	TRUE,	FALSE, CL_DIRS|CL_WRITE },
-  { CMD, C_XRMD, G_WRITE, core_rmd,	TRUE,	FALSE, CL_DIRS|CL_WRITE },
+  { CMD, C_XRMD, G_WRITE, core_xrmd,	TRUE,	FALSE, CL_DIRS|CL_WRITE },
   { CMD, C_CDUP, G_DIRS,  core_cdup,	TRUE,	FALSE, CL_DIRS },
-  { CMD, C_XCUP, G_DIRS,  core_cdup,	TRUE,	FALSE, CL_DIRS },
+  { CMD, C_XCUP, G_DIRS,  core_xcup,	TRUE,	FALSE, CL_DIRS },
   { CMD, C_DELE, G_WRITE, core_dele,	TRUE,	FALSE, CL_WRITE },
   { CMD, C_MDTM, G_DIRS,  core_mdtm,	TRUE,	FALSE, CL_INFO|CL_DIRS },
   { CMD, C_RNFR, G_WRITE, core_rnfr,	TRUE,	FALSE, CL_MISC|CL_WRITE },
