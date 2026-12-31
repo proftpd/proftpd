@@ -193,6 +193,9 @@ struct sasl_info {
 
 static array_header *ldap_servers = NULL;
 static struct server_info *curr_server_info = NULL;
+
+/* The server whose SSL/TLS parameters are used by libldap. */
+static struct server_info *ssl_server_info = NULL;
 static unsigned int curr_server_index = 0;
 
 static char *ldap_dn, *ldap_dnpass = NULL, *ldap_sasl_mechs = NULL,
@@ -587,8 +590,142 @@ static int do_ldap_bind(LDAP *conn_ld) {
   return 0;
 }
 
+#if defined(LDAP_OPT_X_TLS)
+/* The SSL/TLS parameters are configured as libldap defaults, which are used by
+ * new connection handles.  This means that this function must be called before
+ * the handle for the connection is created.  Note that parameters which are not
+ * configured for this server must be cleared, lest the parameters of another
+ * server be used.
+ */
+static int set_ldap_ssl_params(struct server_info *info) {
+  int res;
+
+  /* Do not read the configured files again for the same server; they might not
+   * be accessible anymore, e.g. due to a chroot.
+   */
+  if (info == ssl_server_info) {
+    return 0;
+  }
+
+  ssl_server_info = NULL;
+
+# if defined(LDAP_OPT_X_TLS_CACERTFILE)
+  res = ldap_set_option(NULL, LDAP_OPT_X_TLS_CACERTFILE, info->ssl_ca_file);
+  if (res != LDAP_OPT_SUCCESS) {
+    pr_log_debug(DEBUG5, MOD_LDAP_VERSION
+      ": error setting LDAP_OPT_X_TLS_CACERTFILE = %s: %s",
+      info->ssl_ca_file ? info->ssl_ca_file : "(none)", ldap_err2string(res));
+
+  } else {
+    pr_trace_msg(trace_channel, 17,
+      "set LDAP_OPT_X_TLS_CACERTFILE = %s for '%s'",
+      info->ssl_ca_file ? info->ssl_ca_file : "(none)", info->info_text);
+  }
+# endif /* LDAP_OPT_X_TLS_CACERTFILE */
+
+# if defined(LDAP_OPT_X_TLS_CERTFILE)
+  res = ldap_set_option(NULL, LDAP_OPT_X_TLS_CERTFILE, info->ssl_cert_file);
+  if (res != LDAP_OPT_SUCCESS) {
+    pr_log_debug(DEBUG5, MOD_LDAP_VERSION
+      ": error setting LDAP_OPT_X_TLS_CERTFILE = %s: %s",
+      info->ssl_cert_file ? info->ssl_cert_file : "(none)",
+      ldap_err2string(res));
+
+  } else {
+    pr_trace_msg(trace_channel, 17,
+      "set LDAP_OPT_X_TLS_CERTFILE = %s for '%s'",
+      info->ssl_cert_file ? info->ssl_cert_file : "(none)", info->info_text);
+  }
+# endif /* LDAP_OPT_X_TLS_CERTFILE */
+
+# if defined(LDAP_OPT_X_TLS_KEYFILE)
+  res = ldap_set_option(NULL, LDAP_OPT_X_TLS_KEYFILE, info->ssl_key_file);
+  if (res != LDAP_OPT_SUCCESS) {
+    pr_log_debug(DEBUG5, MOD_LDAP_VERSION
+      ": error setting LDAP_OPT_X_TLS_KEYFILE = %s: %s",
+      info->ssl_key_file ? info->ssl_key_file : "(none)",
+      ldap_err2string(res));
+
+  } else {
+    pr_trace_msg(trace_channel, 17,
+      "set LDAP_OPT_X_TLS_KEYFILE = %s for '%s'",
+      info->ssl_key_file ? info->ssl_key_file : "(none)", info->info_text);
+  }
+# endif /* LDAP_OPT_X_TLS_KEYFILE */
+
+# if defined(LDAP_OPT_X_TLS_CIPHER_SUITE)
+  res = ldap_set_option(NULL, LDAP_OPT_X_TLS_CIPHER_SUITE, info->ssl_ciphers);
+  if (res != LDAP_OPT_SUCCESS) {
+    pr_log_debug(DEBUG5, MOD_LDAP_VERSION
+      ": error setting LDAP_OPT_X_TLS_CIPHER_SUITE = %s: %s",
+      info->ssl_ciphers ? info->ssl_ciphers : "(none)", ldap_err2string(res));
+
+  } else {
+    pr_trace_msg(trace_channel, 17,
+      "set LDAP_OPT_X_TLS_CIPHER_SUITE = %s for '%s'",
+      info->ssl_ciphers ? info->ssl_ciphers : "(none)", info->info_text);
+  }
+# endif /* LDAP_OPT_X_TLS_CIPHER_SUITE */
+
+# if defined(LDAP_OPT_X_TLS_REQUIRE_CERT)
+  if (info->ssl_verify != -1) {
+    res = ldap_set_option(NULL, LDAP_OPT_X_TLS_REQUIRE_CERT,
+      &(info->ssl_verify));
+    if (res != LDAP_OPT_SUCCESS) {
+      pr_log_debug(DEBUG5, MOD_LDAP_VERSION
+        ": error setting LDAP_OPT_X_TLS_REQUIRE_CERT = %s: %s",
+        info->ssl_verify_text, ldap_err2string(res));
+
+    } else {
+      pr_trace_msg(trace_channel, 17,
+        "set LDAP_OPT_X_TLS_REQUIRE_CERT = %s for '%s'",
+        info->ssl_verify_text, info->info_text);
+    }
+  }
+# endif /* LDAP_OPT_X_TLS_REQUIRE_CERT */
+
+# if defined(LDAP_OPT_X_TLS_NEWCTX)
+  /* The above parameters only take effect in a new SSL/TLS context; libldap
+   * would otherwise use the context of the previous connection.  Existing
+   * connections keep their own reference to that previous context.
+   */
+  {
+    int is_server = 0;
+
+    res = ldap_set_option(NULL, LDAP_OPT_X_TLS_NEWCTX, &is_server);
+    if (res != LDAP_OPT_SUCCESS) {
+      (void) pr_log_writefile(ldap_logfd, MOD_LDAP_VERSION,
+        "unable to use configured SSL/TLS parameters for '%s'",
+        info->info_text);
+      return -1;
+    }
+  }
+# endif /* LDAP_OPT_X_TLS_NEWCTX */
+
+  ssl_server_info = info;
+  return 0;
+}
+#endif /* LDAP_OPT_X_TLS */
+
 static int do_ldap_connect(LDAP **conn_ld, int do_bind) {
   int res, version;
+
+#if defined(LDAP_OPT_X_TLS)
+  if (curr_server_info != NULL) {
+    int use_ldaps = FALSE;
+
+    if (curr_server_info->url_desc != NULL &&
+        strcasecmp(curr_server_info->url_desc->lud_scheme, "ldaps") == 0) {
+      use_ldaps = TRUE;
+    }
+
+    if ((use_ldaps == TRUE ||
+         curr_server_info->use_starttls == TRUE) &&
+        set_ldap_ssl_params(curr_server_info) < 0) {
+      return -1;
+    }
+  }
+#endif /* LDAP_OPT_X_TLS */
 
   /* Note that because we use ldap_init(3)/ldap_initialize(3), the first
    * actual TCP connection does not occur until the first operation is
@@ -641,91 +778,6 @@ static int do_ldap_connect(LDAP **conn_ld, int do_bind) {
 
   if (curr_server_info->use_starttls == TRUE) {
 #if defined(LDAP_OPT_X_TLS)
-# if defined(LDAP_OPT_X_TLS_CACERTFILE)
-    if (curr_server_info->ssl_ca_file != NULL) {
-      res = ldap_set_option(NULL, LDAP_OPT_X_TLS_CACERTFILE,
-        curr_server_info->ssl_ca_file);
-      if (res != LDAP_OPT_SUCCESS) {
-        pr_log_debug(DEBUG5, MOD_LDAP_VERSION
-          ": error setting LDAP_OPT_X_TLS_CACERTFILE = %s: %s",
-          curr_server_info->ssl_ca_file, ldap_err2string(res));
-
-      } else {
-        pr_trace_msg(trace_channel, 17,
-          "set LDAP_OPT_X_TLS_CACERTFILE = %s for '%s'",
-          curr_server_info->ssl_ca_file, curr_server_info->info_text);
-      }
-    }
-# endif /* LDAP_OPT_X_TLS_CACERTFILE */
-
-# if defined(LDAP_OPT_X_TLS_CERTFILE)
-    if (curr_server_info->ssl_cert_file != NULL) {
-      res = ldap_set_option(NULL, LDAP_OPT_X_TLS_CERTFILE,
-        curr_server_info->ssl_cert_file);
-      if (res != LDAP_OPT_SUCCESS) {
-        pr_log_debug(DEBUG5, MOD_LDAP_VERSION
-          ": error setting LDAP_OPT_X_TLS_CERTFILE = %s: %s",
-          curr_server_info->ssl_cert_file, ldap_err2string(res));
-
-      } else {
-        pr_trace_msg(trace_channel, 17,
-          "set LDAP_OPT_X_TLS_CERTFILE = %s for '%s'",
-          curr_server_info->ssl_cert_file, curr_server_info->info_text);
-      }
-    }
-# endif /* LDAP_OPT_X_TLS_CERTFILE */
-
-# if defined(LDAP_OPT_X_TLS_KEYFILE)
-    if (curr_server_info->ssl_key_file != NULL) {
-      res = ldap_set_option(NULL, LDAP_OPT_X_TLS_KEYFILE,
-        curr_server_info->ssl_key_file);
-      if (res != LDAP_OPT_SUCCESS) {
-        pr_log_debug(DEBUG5, MOD_LDAP_VERSION
-          ": error setting LDAP_OPT_X_TLS_KEYFILE = %s: %s",
-          curr_server_info->ssl_key_file, ldap_err2string(res));
-
-      } else {
-        pr_trace_msg(trace_channel, 17,
-          "set LDAP_OPT_X_TLS_KEYFILE = %s for '%s'",
-          curr_server_info->ssl_key_file, curr_server_info->info_text);
-      }
-    }
-# endif /* LDAP_OPT_X_TLS_KEYFILE */
-
-# if defined(LDAP_OPT_X_TLS_CIPHER_SUITE)
-    if (curr_server_info->ssl_ciphers != NULL) {
-      res = ldap_set_option(NULL, LDAP_OPT_X_TLS_CIPHER_SUITE,
-        curr_server_info->ssl_ciphers);
-      if (res != LDAP_OPT_SUCCESS) {
-        pr_log_debug(DEBUG5, MOD_LDAP_VERSION
-          ": error setting LDAP_OPT_X_TLS_CIPHER_SUITE = %s: %s",
-          curr_server_info->ssl_ciphers, ldap_err2string(res));
-
-      } else {
-        pr_trace_msg(trace_channel, 17,
-          "set LDAP_OPT_X_TLS_CIPHER_SUITE = %s for '%s'",
-          curr_server_info->ssl_ciphers, curr_server_info->info_text);
-      }
-    }
-# endif /* LDAP_OPT_X_TLS_CIPHER_SUITE */
-
-# if defined(LDAP_OPT_X_TLS_REQUIRE_CERT)
-    if (curr_server_info->ssl_verify != -1) {
-      res = ldap_set_option(NULL, LDAP_OPT_X_TLS_REQUIRE_CERT,
-        &(curr_server_info->ssl_verify));
-      if (res != LDAP_OPT_SUCCESS) {
-        pr_log_debug(DEBUG5, MOD_LDAP_VERSION
-          ": error setting LDAP_OPT_X_TLS_REQUIRE_CERT = %s: %s",
-          curr_server_info->ssl_verify_text, ldap_err2string(res));
-
-      } else {
-        pr_trace_msg(trace_channel, 17,
-          "set LDAP_OPT_X_TLS_REQUIRE_CERT = %s for '%s'",
-          curr_server_info->ssl_verify_text, curr_server_info->info_text);
-      }
-    }
-# endif /* LDAP_OPT_X_TLS_REQUIRE_CERT */
-
     (void) pr_log_writefile(ldap_logfd, MOD_LDAP_VERSION,
       "LDAPUseTLS in effect, performing STARTTLS handshake on '%s'",
       curr_server_info->info_text);
@@ -3771,6 +3823,7 @@ static void ldap_sess_reinit_ev(const void *event_data, void *user_data) {
   ldap_session_id = NULL;
 
   curr_server_info = NULL;
+  ssl_server_info = NULL;
   curr_server_index = 0;
 
   destroy_pool(ldap_pool);

@@ -7,6 +7,7 @@ use strict;
 use File::Path qw(mkpath rmtree);
 use File::Spec;
 use IO::Handle;
+use IO::Socket::INET;
 
 use Net::LDAP qw(LDAP_NO_SUCH_OBJECT);
 use Net::LDAP::Entry;
@@ -99,6 +100,16 @@ my $TESTS = {
   },
 
   ldap_alias_dereference_on => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
+  ldap_ldaps_ssl_verify_off => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
+  ldap_ldaps_ssl_verify_on => {
     order => ++$order,
     test_class => [qw(forking)],
   },
@@ -1471,6 +1482,153 @@ sub ldap_scope {
   }
 
   unlink($log_file);
+}
+
+sub ldap_ldaps_ssl_verify {
+  my $self = shift;
+  my $ssl_verify = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  my $config_file = "$tmpdir/ldap.conf";
+  my $pid_file = File::Spec->rel2abs("$tmpdir/ldap.pid");
+  my $scoreboard_file = File::Spec->rel2abs("$tmpdir/ldap.scoreboard");
+
+  my $log_file = File::Spec->rel2abs('tests.log');
+
+  my $cert_file = File::Spec->rel2abs('t/etc/modules/mod_tls/server-cert.pem');
+
+  # Use our own TLS server instead of an LDAP server, since we only need to know
+  # whether mod_ldap accepts its certificate.  The CA of the certificate is not
+  # configured for mod_ldap.
+  require IO::Socket::SSL;
+
+  my $listener = IO::Socket::INET->new(
+    LocalAddr => '127.0.0.1',
+    Listen => 5,
+    Proto => 'tcp',
+    Timeout => 5,
+  );
+  unless ($listener) {
+    die("Can't listen on 127.0.0.1: $!");
+  }
+
+  my $ldap_port = $listener->sockport();
+
+  my $config = {
+    PidFile => $pid_file,
+    ScoreboardFile => $scoreboard_file,
+    SystemLog => $log_file,
+    TraceLog => $log_file,
+    Trace => 'ldap:20',
+    AuthOrder => 'mod_ldap.c',
+
+    IfModules => {
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+
+      'mod_ldap.c' => {
+        LDAPServer => "ldaps://127.0.0.1:$ldap_port/??sub ssl-verify:$ssl_verify",
+        LDAPUsers => 'dc=example,dc=com (uid=%u)',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($config_file, $config);
+
+  # Use the opposite value as the libldap default, to make sure that the
+  # configured parameter is the one which is used.
+  local $ENV{LDAPTLS_REQCERT} = ($ssl_verify eq 'on' ? 'never' : 'demand');
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my $ex;
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      # Allow for server startup
+      sleep(1);
+
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+
+      # The PASS command causes the lookup of the user.  We cannot wait for the
+      # response, since we have to handle the LDAP connection first.
+      $client->user('test');
+      $client->{ftp}->command('PASS', 'test');
+
+      my $conn = $listener->accept();
+      unless ($conn) {
+        die("No LDAP connection to port $ldap_port");
+      }
+
+      # If mod_ldap does not accept the certificate, it closes the connection;
+      # avoid the SIGPIPE for that.
+      local $SIG{PIPE} = 'IGNORE';
+
+      # If mod_ldap accepts the certificate, it sends the LDAP bind request.
+      my $request = '';
+      if (IO::Socket::SSL->start_SSL($conn,
+          SSL_server => 1,
+          SSL_cert_file => $cert_file,
+          SSL_key_file => $cert_file)) {
+        $conn->sysread($request, 1024);
+      }
+      $conn->close();
+
+      if ($ssl_verify eq 'on') {
+        $self->assert(length($request) == 0,
+          test_msg("Got unexpected LDAP request despite untrusted certificate"));
+
+      } else {
+        $self->assert(length($request) > 0,
+          test_msg("Expected LDAP request, got none"));
+      }
+
+      $client->{ftp}->close();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($config_file, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($pid_file);
+  $self->assert_child_ok($pid);
+
+  test_cleanup($log_file, $ex);
+}
+
+sub ldap_ldaps_ssl_verify_off {
+  my $self = shift;
+
+  ldap_ldaps_ssl_verify($self, 'off');
+}
+
+sub ldap_ldaps_ssl_verify_on {
+  my $self = shift;
+
+  ldap_ldaps_ssl_verify($self, 'on');
 }
 
 sub ldap_scope_base {
