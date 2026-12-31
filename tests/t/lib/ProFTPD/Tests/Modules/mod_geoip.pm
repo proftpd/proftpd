@@ -250,9 +250,10 @@ sub geoip_multi_allow_bug4188 {
 # has selected that vhost.
 sub geoip_with_host {
   my $self = shift;
-  my $server_config = shift;
   my $tmpdir = $self->{tmpdir};
   my $setup = test_setup($tmpdir, 'geoip');
+
+  my $geoip_config = shift;
 
   my $geoip_ip_table = File::Spec->rel2abs('t/etc/modules/mod_geoip/GeoIP.dat');
   my $host = 'ftp.example.com';
@@ -275,7 +276,7 @@ sub geoip_with_host {
         DelayEngine => 'off',
       },
 
-      'mod_geoip.c' => $server_config,
+      'mod_geoip.c' => $geoip_config,
     },
   };
 
@@ -326,9 +327,6 @@ EOC
   defined(my $pid = fork()) or die("Can't fork: $!");
   if ($pid) {
     eval {
-      # Allow for server startup
-      sleep(1);
-
       # The "server config" does not restrict this client.
       my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
       $client->login($setup->{user}, $setup->{passwd});
@@ -370,18 +368,25 @@ EOC
 sub geoip_engine_with_host {
   my $self = shift;
 
-  geoip_with_host($self, ['GeoIPEngine off']);
+  my $geoip_config = [
+    'GeoIPEngine off',
+  ];
+
+  geoip_with_host($self, $geoip_config);
 }
 
 sub geoip_policy_with_host {
   my $self = shift;
+
   my $geoip_ip_table = File::Spec->rel2abs('t/etc/modules/mod_geoip/GeoIP.dat');
 
-  geoip_with_host($self, [
+  my $geoip_config = [
     'GeoIPEngine on',
     "GeoIPTable $geoip_ip_table",
     'GeoIPPolicy allow,deny',
-  ]);
+  ];
+
+  geoip_with_host($self, $geoip_config);
 }
 
 1;

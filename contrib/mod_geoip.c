@@ -117,7 +117,7 @@ static struct geoip_filter_key geoip_filter_keys[] = {
   { NULL, -1 }
 };
 
-#if PR_USE_REGEX
+#if defined(PR_USE_REGEX)
 /* GeoIP filter */
 struct geoip_filter {
   int filter_id;
@@ -137,10 +137,9 @@ static geoip_policy_e geoip_policy = GEOIP_POLICY_ALLOW_DENY;
 
 static const char *trace_channel = "geoip";
 
+static int geoip_sess_init(void);
 static const char *get_geoip_filter_name(int);
 static const char *get_geoip_filter_value(int);
-
-static int geoip_sess_init(void);
 
 static int get_filter_id(const char *filter_name) {
   register unsigned int i;
@@ -156,7 +155,7 @@ static int get_filter_id(const char *filter_name) {
   return filter_id;
 }
 
-#if PR_USE_REGEX
+#if defined(PR_USE_REGEX)
 static int get_filter(pool *p, const char *pattern, pr_regex_t **pre) {
   int res;
 
@@ -279,7 +278,7 @@ static array_header *get_sql_filters(pool *p, const char *query_name) {
 #endif /* PR_USE_REGEX */
 
 static void resolve_deferred_patterns(pool *p, const char *directive) {
-#if PR_USE_REGEX
+#if defined(PR_USE_REGEX)
   config_rec *c;
 
   c = find_config(main_server->conf, CONF_PARAM, directive, FALSE);
@@ -318,7 +317,7 @@ static void resolve_deferred_filters(pool *p) {
 
 static int check_geoip_filters(geoip_policy_e policy) {
   int allow_conn = 0, matched_allow_filter = -1, matched_deny_filter = -1;
-#if PR_USE_REGEX
+#if defined(PR_USE_REGEX)
   config_rec *c;
 
   c = find_config(main_server->conf, CONF_PARAM, "GeoIPAllowFilter", FALSE);
@@ -605,7 +604,7 @@ static void get_geoip_tables(array_header *geoips, int filter_flags,
   config_rec *c;
 
   c = find_config(main_server->conf, CONF_PARAM, "GeoIPTable", FALSE);
-  while (c) {
+  while (c != NULL) {
     GeoIP *gi;
     const char *path;
     int flags, use_utf8 = FALSE;
@@ -741,7 +740,7 @@ static void get_geoip_data(array_header *geoips, const char *ip_addr) {
         int geoip_id;
 
         geoip_id = GeoIP_id_by_addr(gis[i], ip_addr);
-#ifdef PR_USE_IPV6
+#if defined(PR_USE_IPV6)
         if (geoip_id <= 0 &&
             pr_netaddr_use_ipv6()) {
 
@@ -773,7 +772,7 @@ static void get_geoip_data(array_header *geoips, const char *ip_addr) {
          * the speed, via the GeoIPNetspeedValues enum.
          */
         geoip_id = GeoIP_id_by_addr(gis[i], ip_addr);
-#ifdef PR_USE_IPV6
+#if defined(PR_USE_IPV6)
         if (geoip_id <= 0 &&
             pr_netaddr_use_ipv6()) {
 
@@ -814,7 +813,7 @@ static void get_geoip_data(array_header *geoips, const char *ip_addr) {
 
       case GEOIP_ASNUM_EDITION:
         geoip_asn = GeoIP_name_by_addr(gis[i], ip_addr);
-#ifdef PR_USE_IPV6
+#if defined(PR_USE_IPV6)
         if (geoip_asn == NULL &&
             pr_netaddr_use_ipv6()) {
 
@@ -830,7 +829,7 @@ static void get_geoip_data(array_header *geoips, const char *ip_addr) {
 
       case GEOIP_ORG_EDITION:
         geoip_org = GeoIP_name_by_addr(gis[i], ip_addr);
-#ifdef PR_USE_IPV6
+#if defined(PR_USE_IPV6)
         if (geoip_org == NULL &&
             pr_netaddr_use_ipv6()) {
 
@@ -846,7 +845,7 @@ static void get_geoip_data(array_header *geoips, const char *ip_addr) {
 
       case GEOIP_ISP_EDITION:
         geoip_isp = GeoIP_name_by_addr(gis[i], ip_addr);
-#ifdef PR_USE_IPV6
+#if defined(PR_USE_IPV6)
         if (geoip_isp == NULL &&
             pr_netaddr_use_ipv6()) {
 
@@ -866,7 +865,7 @@ static void get_geoip_data(array_header *geoips, const char *ip_addr) {
         const char *region_name = NULL, *tz = NULL;
 
         geoip_region = GeoIP_region_by_addr(gis[i], ip_addr);
-#ifdef PR_USE_IPV6
+#if defined(PR_USE_IPV6)
         if (geoip_region == NULL &&
             pr_netaddr_use_ipv6()) {
 
@@ -909,7 +908,7 @@ static void get_geoip_data(array_header *geoips, const char *ip_addr) {
         char area_code_str[32], lat_str[64], lon_str[64];
 
         geoip_record = GeoIP_record_by_addr(gis[i], ip_addr);
-#ifdef PR_USE_IPV6
+#if defined(PR_USE_IPV6)
         if (geoip_record == NULL &&
             pr_netaddr_use_ipv6()) {
 
@@ -986,7 +985,7 @@ static void get_geoip_data(array_header *geoips, const char *ip_addr) {
         int geoip_id;
 
         geoip_id = GeoIP_id_by_addr(gis[i], ip_addr);
-#ifdef PR_USE_IPV6
+#if defined(PR_USE_IPV6)
         if (geoip_id <= 0 &&
             pr_netaddr_use_ipv6()) {
 
@@ -1517,7 +1516,7 @@ static int geoip_sess_init(void) {
     NULL);
 
   c = find_config(main_server->conf, CONF_PARAM, "GeoIPEngine", FALSE);
-  if (c) {
+  if (c != NULL) {
     geoip_engine = *((int *) c->argv[0]);
   }
 
@@ -1526,7 +1525,7 @@ static int geoip_sess_init(void) {
   }
 
   c = find_config(main_server->conf, CONF_PARAM, "GeoIPLog", FALSE);
-  if (c) {
+  if (c != NULL) {
     char *path;
 
     path = c->argv[0];
