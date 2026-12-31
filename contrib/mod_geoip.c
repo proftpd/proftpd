@@ -1611,6 +1611,9 @@ static int geoip_sess_init(void) {
     pr_event_generate("mod_geoip.connection-denied", NULL);
 
     /* XXX send_geoip_mesg(tmp_pool, mesg) */
+
+    (void) close(geoip_logfd);
+    geoip_logfd = -1;
     destroy_pool(tmp_pool);
 
     errno = EACCES;
