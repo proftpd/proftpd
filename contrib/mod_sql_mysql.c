@@ -601,11 +601,21 @@ MODRET cmd_open(cmd_rec *cmd) {
     mysql_options(conn->mysql, MYSQL_OPT_SSL_KEY, conn->ssl_key_file);
   }
 
-# if !defined(MARIADB_VERSION_ID)
-  /* The MariaDB C Connector has its own versioning scheme; supporting this
-   * verification mode setting for this Connector thus is an improvement to be
-   * done in the future.
+# if defined(MARIADB_VERSION_ID)
+  /* The MariaDB C Connector does not support MYSQL_OPT_SSL_MODE.  It verifies
+   * the server certificate if a CA is configured, but verifying the name in
+   * the certificate has to be requested.
    */
+  if ((conn->ssl_ca_file != NULL ||
+       conn->ssl_ca_dir != NULL) &&
+      conn->ssl_verify_identity == TRUE) {
+    my_bool verify_identity = TRUE;
+
+    mysql_options(conn->mysql, MYSQL_OPT_SSL_VERIFY_SERVER_CERT,
+      &verify_identity);
+  }
+
+# else
   if (conn->ssl_ca_file != NULL ||
       conn->ssl_ca_dir != NULL) {
     unsigned int verify_mode = SSL_MODE_VERIFY_CA;
