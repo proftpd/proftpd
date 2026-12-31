@@ -774,7 +774,7 @@ MODRET copy_copy(cmd_rec *cmd) {
 MODRET copy_cpfr(cmd_rec *cmd) {
   register unsigned int i;
   int res;
-  char *cmd_name, *path = "";
+  char *cmd_name, *path = "", *real_path = NULL;
   unsigned char *authenticated = NULL;
 
   if (copy_engine == FALSE) {
@@ -822,14 +822,30 @@ MODRET copy_cpfr(cmd_rec *cmd) {
     path = pstrcat(cmd->tmp_pool, path, *path ? " " : "", decoded_path, NULL);
   }
 
+  /* The copy performed by SITE CPTO reads through any symlinks in this
+   * source path, thus we resolve the path here; otherwise the <Limit>
+   * policies checked below are those of the symlink, not those of the file
+   * whose contents are actually copied (Issue #2374).
+   */
+  real_path = dir_best_path(cmd->tmp_pool, path);
+  if (real_path == NULL) {
+    int xerrno = errno;
+
+    pr_response_add_err(R_550, "%s: %s", path, strerror(xerrno));
+
+    pr_cmd_set_errno(cmd, xerrno);
+    errno = xerrno;
+    return PR_ERROR(cmd);
+  }
+
   cmd_name = cmd->argv[0];
   pr_cmd_set_name(cmd, "SITE_CPFR");
-  if (!dir_check(cmd->tmp_pool, cmd, G_READ, path, NULL)) {
+  if (!dir_check(cmd->tmp_pool, cmd, G_READ, real_path, NULL)) {
     int xerrno = EPERM;
 
     pr_cmd_set_name(cmd, cmd_name);
     pr_log_debug(DEBUG8, "%s %s %s denied by <Limit> configuration",
-      (char *) cmd->argv[0], (char *) cmd->argv[1], path);
+      (char *) cmd->argv[0], (char *) cmd->argv[1], real_path);
     pr_response_add_err(R_550, "%s: %s", path, strerror(xerrno));
 
     pr_cmd_set_errno(cmd, xerrno);
@@ -862,11 +878,9 @@ MODRET copy_cpfr(cmd_rec *cmd) {
       return PR_ERROR(cmd);
   }
 
-  /* Allow renaming a symlink, even a dangling one. */
-  path = dir_canonical_vpath(cmd->tmp_pool, path);
+  path = real_path;
 
-  if (!path ||
-      !dir_check_canon(cmd->tmp_pool, cmd, cmd->group, path, NULL) ||
+  if (!dir_check_canon(cmd->tmp_pool, cmd, cmd->group, path, NULL) ||
       !exists2(cmd->tmp_pool, path)) {
     int xerrno = errno;
 
