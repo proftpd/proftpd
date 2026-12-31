@@ -1675,6 +1675,20 @@ char *pr_netio_gets(char *buf, size_t buflen, pr_netio_stream_t *nstrm) {
 
 static int telnet_mode = 0;
 
+/* Refuse a Telnet option.  Note that the option code can be zero, i.e. we
+ * cannot use pr_netio_printf() here.
+ */
+static void netio_telnet_refuse(pr_netio_stream_t *nstrm, unsigned char cmd,
+    unsigned char opt) {
+  char buf[3];
+
+  buf[0] = (char) TELNET_IAC;
+  buf[1] = (char) cmd;
+  buf[2] = (char) opt;
+
+  (void) pr_netio_write(nstrm, buf, sizeof(buf));
+}
+
 int pr_netio_telnet_gets2(char *buf, size_t bufsz,
     pr_netio_stream_t *in_nstrm, pr_netio_stream_t *out_nstrm) {
   char *bp = buf;
@@ -1806,13 +1820,13 @@ int pr_netio_telnet_gets2(char *buf, size_t bufsz,
 
           case TELNET_WILL:
           case TELNET_WONT:
-            pr_netio_printf(out_nstrm, "%c%c%c", TELNET_IAC, TELNET_DONT, cp);
+            netio_telnet_refuse(out_nstrm, TELNET_DONT, cp);
             telnet_mode = 0;
             continue;
 
           case TELNET_DO:
           case TELNET_DONT:
-            pr_netio_printf(out_nstrm, "%c%c%c", TELNET_IAC, TELNET_WONT, cp);
+            netio_telnet_refuse(out_nstrm, TELNET_WONT, cp);
             telnet_mode = 0;
             continue;
 

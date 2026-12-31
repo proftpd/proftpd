@@ -360,6 +360,67 @@ START_TEST (response_send_test) {
 }
 END_TEST
 
+static char resp_written[256];
+static size_t resp_writtenlen = 0;
+
+static int response_netio_capture_cb(pr_netio_stream_t *nstrm, char *buf,
+    size_t buflen) {
+  ck_assert_msg(resp_writtenlen + buflen <= sizeof(resp_written),
+    "Too much data written: %lu bytes", (unsigned long) buflen);
+  memcpy(resp_written + resp_writtenlen, buf, buflen);
+  resp_writtenlen += buflen;
+
+  return buflen;
+}
+
+START_TEST (response_send_telnet_test) {
+  int res, sockfd = -2;
+  conn_t *conn;
+  pr_netio_t *netio;
+  const char expected[] =
+    "550 a\r\0\n230 b\xff\xff: No such file or directory\r\n"
+    "250-c\r\0d\r\n"
+    " e\r\0\r\n"
+    "250 End\r\n";
+
+  netio = pr_alloc_netio2(p, NULL, "testsuite");
+  netio->poll = response_netio_poll_cb;
+  netio->write = response_netio_capture_cb;
+
+  res = pr_register_netio(netio, PR_NETIO_STRM_CTRL);
+  ck_assert_msg(res == 0, "Failed to register custom ctrl NetIO: %s",
+    strerror(errno));
+
+  conn = pr_inet_create_conn(p, sockfd, NULL, INPORT_ANY, FALSE);
+  conn->outstrm = pr_netio_open(p, PR_NETIO_STRM_CTRL, 7, PR_NETIO_IO_WR);
+  session.c = conn;
+
+  resp_writtenlen = 0;
+  pr_response_set_pool(p);
+
+  /* A CR in the text must not end the line, and an IAC must be doubled. */
+  pr_response_send(R_550, "%s: %s", "a\r\n230 b\xff",
+    "No such file or directory");
+
+  pr_response_add(R_250, "%s", "c\rd");
+  pr_response_add(R_DUP, "%s", "e\r");
+  pr_response_add(R_DUP, "%s", "End");
+  pr_response_flush(&resp_list);
+
+  pr_netio_close(conn->outstrm);
+  conn->outstrm = NULL;
+  pr_inet_close(p, session.c);
+  session.c = NULL;
+  pr_unregister_netio(PR_NETIO_STRM_CTRL);
+
+  ck_assert_msg(resp_writtenlen == sizeof(expected)-1,
+    "Expected %lu bytes, got %lu", (unsigned long) sizeof(expected)-1,
+    (unsigned long) resp_writtenlen);
+  ck_assert_msg(memcmp(resp_written, expected, resp_writtenlen) == 0,
+    "Replies were not written as Telnet strings");
+}
+END_TEST
+
 START_TEST (response_send_async_test) {
   int res, sockfd = -2;
   conn_t *conn;
@@ -554,6 +615,7 @@ Suite *tests_get_response_suite(void) {
   tcase_add_test(testcase, response_clear_test);
   tcase_add_test(testcase, response_flush_test);
   tcase_add_test(testcase, response_send_test);
+  tcase_add_test(testcase, response_send_telnet_test);
   tcase_add_test(testcase, response_send_async_test);
   tcase_add_test(testcase, response_send_async_too_large_test);
   tcase_add_test(testcase, response_send_raw_test);

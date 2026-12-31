@@ -39,20 +39,75 @@ static char *(*resp_handler_cb)(pool *, const char *, ...) = NULL;
 
 static const char *trace_channel = "response";
 
+#ifndef TELNET_IAC
+# define TELNET_IAC	255
+#endif
+
 #define RESPONSE_WRITE_NUM_STR(strm, fmt, numeric, msg) \
   pr_trace_msg(trace_channel, 1, (fmt), (numeric), (msg)); \
   if (resp_handler_cb) \
     pr_netio_printf((strm), "%s", resp_handler_cb(resp_pool, (fmt), (numeric), \
       (msg))); \
   else \
-    pr_netio_printf((strm), (fmt), (numeric), (msg));
+    response_printf((strm), (fmt), (numeric), (msg));
 
 #define RESPONSE_WRITE_STR(strm, fmt, msg) \
   pr_trace_msg(trace_channel, 1, (fmt), (msg)); \
   if (resp_handler_cb) \
     pr_netio_printf((strm), "%s", resp_handler_cb(resp_pool, (fmt), (msg))); \
   else \
-    pr_netio_printf((strm), (fmt), (msg));
+    response_printf((strm), (fmt), (msg));
+
+/* Writes a reply line, whose format must end in CRLF, as a Telnet string.
+ *
+ * The text of a reply may contain a path name from the client, and thus any
+ * byte other than NUL.  A CR which is not part of the end of the line must be
+ * sent as CR NUL (RFC 854, RFC 2640 Section 3.1), lest the client see the end
+ * of the line, and an IAC must be doubled (RFC 3659 Section 2.2).  This is
+ * the reverse of what pr_netio_telnet_gets2() and make_ftp_cmd() do.
+ */
+static int response_printf(pr_netio_stream_t *strm, const char *fmt, ...) {
+  register size_t i;
+  char text[PR_RESPONSE_BUFFER_SIZE] = {'\0'};
+  char buf[(PR_RESPONSE_BUFFER_SIZE * 2) + 2];
+  size_t text_len, len = 0;
+  int handle_iac = TRUE;
+  va_list msg;
+
+#if defined(PR_USE_NLS)
+  handle_iac = pr_encode_supports_telnet_iac();
+#endif /* PR_USE_NLS */
+
+  va_start(msg, fmt);
+  pr_vsnprintf(text, sizeof(text), fmt, msg);
+  va_end(msg);
+  text[sizeof(text)-1] = '\0';
+
+  /* The CRLF is missing here if the text was truncated. */
+  text_len = strlen(text);
+  if (text_len >= 2 &&
+      text[text_len-2] == '\r' &&
+      text[text_len-1] == '\n') {
+    text_len -= 2;
+  }
+
+  for (i = 0; i < text_len; i++) {
+    buf[len++] = text[i];
+
+    if (text[i] == '\r') {
+      buf[len++] = '\0';
+
+    } else if (handle_iac == TRUE &&
+               (unsigned char) text[i] == TELNET_IAC) {
+      buf[len++] = text[i];
+    }
+  }
+
+  buf[len++] = '\r';
+  buf[len++] = '\n';
+
+  return pr_netio_write(strm, buf, len);
+}
 
 pool *pr_response_get_pool(void) {
   return resp_pool;
