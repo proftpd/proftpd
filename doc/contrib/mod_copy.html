@@ -116,10 +116,10 @@ command, then a <code>SITE CPTO</code>; this is similar to how renames are
 handled using <code>RNFR</code> and <code>RNTO</code>.
 
 <p>
-Use of these <code>SITE</code> command can be controlled via
+Use of these <code>SITE</code> commands can be controlled via
 <code>&lt;Limit&gt;</code> sections, <i>e.g.</i>:
 <pre>
-  &lt;Limit SITE_COPY&gt;
+  &lt;Limit SITE_CPFR SITE_CPTO&gt;
     AllowUser alex
     DenyAll
   &lt;/Limit&gt;
