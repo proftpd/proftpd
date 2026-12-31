@@ -16048,6 +16048,16 @@ static void tls_sess_reinit_ev(const void *event_data, void *user_data) {
 
   tls_reset_state();
 
+  if (ssl_ctx != NULL) {
+    /* Allocate an entirely new cert store, in case the new vhost uses
+     * different CAs, CRLs, etc.
+     */
+    X509_STORE *cert_store = NULL;
+
+    cert_store = X509_STORE_new();
+    SSL_CTX_set_cert_store(ssl_ctx, cert_store);
+  }
+
   /* XXX How to indicate, to sess_init. to NOT re-register the following event
    * listeners?
    */
