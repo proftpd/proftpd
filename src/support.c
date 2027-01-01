@@ -1019,18 +1019,14 @@ void pr_memscrub(void *ptr, size_t ptrlen) {
 }
 
 void pr_getopt_reset(void) {
-#if defined(FREEBSD4) || defined(FREEBSD5) || defined(FREEBSD6) || \
-    defined(FREEBSD7) || defined(FREEBSD8) || defined(FREEBSD9) || \
-    defined(FREEBSD10) || defined(FREEBSD11) || defined(FREEBSD12) || \
-    defined(FREEBSD13) || defined(FREEBSD14) || \
-    defined(DARWIN7) || defined(DARWIN8) || defined(DARWIN9) || \
-    defined(DARWIN10) || defined(DARWIN11) || defined(DARWIN12) || \
-    defined(DARWIN13) || defined(DARWIN14) || defined(DARWIN15) || \
-    defined(DARWIN16) || defined(DARWIN17) || defined(DARWIN18) || \
-    defined(DARWIN19) || defined(DARWIN20) || defined(DARWIN21) || \
-    defined(DARWIN22) || defined(DARWIN23)
+#if defined(__FreeBSD__) || defined(__APPLE__)
   optreset = 1;
   opterr = 1;
+  optind = 1;
+
+#elif defined(__NetBSD__)
+  optreset = 1;
+  opterr = 0;
   optind = 1;
 
 #elif defined(SOLARIS2) || defined(HPUX11)
@@ -1040,7 +1036,7 @@ void pr_getopt_reset(void) {
 #else
   opterr = 0;
   optind = 0;
-#endif /* !FreeBSD, !Mac OSX and !Solaris2 */
+#endif /* !FreeBSD, !Mac OSX, !NetBSD and !Solaris2 */
 
   if (pr_env_get(permanent_pool, "POSIXLY_CORRECT") == NULL) {
     pr_env_set(permanent_pool, "POSIXLY_CORRECT", "1");
