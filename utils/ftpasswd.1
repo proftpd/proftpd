@@ -17,7 +17,38 @@ is a Perl script designed to create and manage \fIAuthUserFile\fPs and
 .PP
 Full documentation for \fIftpasswd\fP can be found at:
 .BR http://www.proftpd.org/docs/utils/ftpasswd.html
+.SH OPTIONS
+These options select the algorithm for hashing passwords.  Run
+.B ftpasswd \-\-help
+for the other options.
+.TP
+.B \-\-argon2id
+Argon2id.  This is the default, if
+.BR crypt (3)
+supports it.  Otherwise the default is SHA-256, or bcrypt if that is not
+supported either.
+.TP
+.B \-\-bcrypt
+bcrypt.  Only the first 72 bytes of the password are relevant.
+.TP
+.B \-\-sha256
+SHA-256.
+.TP
+.B \-\-sha512
+SHA-512.
+.TP
+.B \-\-md5
+MD5.
+.TP
+.B \-\-des
+DES.  Only the first 8 characters of the password are relevant.
 .PP
+The server verifies passwords with
+.BR crypt (3)
+too, so use an algorithm that is supported on the system where it runs.
+When a password cannot be hashed,
+.B ftpasswd
+leaves the contents of the file unchanged and exits with status 16.
 .SH AUTHORS
 .PP
 ProFTPD is written and maintained by a number of people, full credits

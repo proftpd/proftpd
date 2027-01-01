@@ -169,6 +169,7 @@ usage: ftpasswd [--help] [--hash|--group|--passwd]
     2       password matches current password
     4       password matches system password
     8       relative path given for home directory
+    16      password could not be hashed
 
   Options:
 
@@ -188,8 +189,14 @@ usage: ftpasswd [--help] [--hash|--group|--passwd]
 
     --home      Home directory for the user (required)
 
-    --des       Use the DES algorithm for encrypting passwords.  The default
-                is the SHA256 algorithm.
+    --argon2id  Use the Argon2id algorithm for encrypting passwords.  This is
+                the default, if the system supports it.  Otherwise the default
+                is SHA-256, or bcrypt if that is not supported either.
+
+    --bcrypt    Use the bcrypt algorithm for encrypting passwords.  Only the
+                first 72 bytes of the password are relevant.
+
+    --des       Use the DES algorithm for encrypting passwords.
 
     --md5       Use the MD5 algorithm for encrypting passwords.
 
@@ -239,8 +246,7 @@ usage: ftpasswd [--help] [--hash|--group|--passwd]
                 helps to enforce different passwords for different types of
                 access.
 
-    --sha256    Use the SHA-256 algorithm for encrypting passwords. This is the
-                default.
+    --sha256    Use the SHA-256 algorithm for encrypting passwords.
 
     --sha512    Use the SHA-512 algorithm for encrypting passwords.
 
@@ -309,11 +315,16 @@ usage: ftpasswd [--help] [--hash|--group|--passwd]
                 multiple times to specify the full list of users to be members
                 of this group.
 
-    --des       Use the DES algorithm for encrypting passwords.  The default
-                is the MD5 algorithm.
+    --argon2id  Use the Argon2id algorithm for encrypting passwords.  This is
+                the default, if the system supports it.  Otherwise the default
+                is SHA-256, or bcrypt if that is not supported either.
 
-    --md5       Use the MD5 algorithm for encrypting passwords.  This is the
-                default.
+    --bcrypt    Use the bcrypt algorithm for encrypting passwords.  Only the
+                first 72 bytes of the password are relevant.
+
+    --des       Use the DES algorithm for encrypting passwords.
+
+    --md5       Use the MD5 algorithm for encrypting passwords.
 
     --name      Name of the group (required).  If the name does not exist in
                 the specified output-file, an entry will be created for them.
@@ -345,11 +356,16 @@ usage: ftpasswd [--help] [--hash|--group|--passwd]
 
   Options:
 
-    --des       Use the DES algorithm for encrypting passwords.  The default
-                is the MD5 algorithm.
+    --argon2id  Use the Argon2id algorithm for encrypting passwords.  This is
+                the default, if the system supports it.  Otherwise the default
+                is SHA-256, or bcrypt if that is not supported either.
 
-    --md5       Use the MD5 algorithm for encrypting passwords.  This is the
-                default.
+    --bcrypt    Use the bcrypt algorithm for encrypting passwords.  Only the
+                first 72 bytes of the password are relevant.
+
+    --des       Use the DES algorithm for encrypting passwords.
+
+    --md5       Use the MD5 algorithm for encrypting passwords.
 
     --sha256    Use the SHA-256 algorithm for encrypting passwords.
 
