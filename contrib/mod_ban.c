@@ -2522,6 +2522,11 @@ static int ban_handle_permit(pr_ctrls_t *ctrl, int reqargc,
     }
   }
 
+  if (optind >= reqargc) {
+    pr_ctrls_add_response(ctrl, "missing parameters");
+    return PR_CTRLS_STATUS_WRONG_PARAMETERS;
+  }
+
   if (server_str != NULL) {
     char *ptr;
     const pr_netaddr_t *server_addr = NULL;
