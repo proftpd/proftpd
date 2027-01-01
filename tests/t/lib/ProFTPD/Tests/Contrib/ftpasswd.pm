@@ -71,6 +71,21 @@ my $TESTS = {
     test_class => [qw(bug forking)],
   },
 
+  ftpasswd_hash_default => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
+  ftpasswd_hash_algorithms => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
+  ftpasswd_hash_unsupported_algorithm => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
 };
 
 sub new {
@@ -1024,6 +1039,137 @@ sub ftpasswd_avoid_symlinks_issue2378 {
   }
 
   unlink($log_file);
+}
+
+# Run ftpasswd with the given options and password, and return its exit status
+# and any generated hash.
+sub ftpasswd_hash {
+  my $opts = shift;
+  my $passwd = shift;
+
+  my $ftpasswd = get_ftpasswd_bin();
+  my $cmd = "echo '$passwd' | $ftpasswd --hash --stdin $opts 2>/dev/null";
+
+  if ($ENV{TEST_VERBOSE}) {
+    print STDERR "Executing ftpasswd: $cmd\n";
+  }
+
+  # Other tests may have installed a SIGCHLD handler, which would reap the
+  # command before we get its exit status.
+  local $SIG{CHLD} = 'DEFAULT';
+
+  my $output = `$cmd`;
+  my $status = $? >> 8;
+  my ($hash) = ($output =~ /^ftpasswd: (\S+)$/m);
+
+  return ($status, $hash);
+}
+
+sub ftpasswd_hash_default {
+  my $self = shift;
+  my $passwd = 'test';
+
+  # Whatever the default algorithm is, the hash must work with crypt(3) on this
+  # system.
+  my ($status, $hash) = ftpasswd_hash('', $passwd);
+  $self->assert($status == 0,
+    test_msg("Expected exit status 0, got $status"));
+  $self->assert(defined($hash), test_msg("Expected hash, got none"));
+
+  my $res = crypt($passwd, $hash);
+  $self->assert(defined($res) && $res eq $hash,
+    test_msg("Expected '$hash' to match password"));
+
+  $res = crypt("$passwd.bad", $hash);
+  $self->assert(!defined($res) || $res ne $hash,
+    test_msg("Expected '$hash' to not match wrong password"));
+}
+
+sub ftpasswd_hash_algorithms {
+  my $self = shift;
+  my $passwd = 'test';
+
+  my $algos = {
+    'argon2id' => '$argon2id$',
+    'bcrypt' => '$2a$',
+    'sha256' => '$5$',
+    'sha512' => '$6$',
+    'md5' => '$1$',
+    'des' => '',
+  };
+
+  foreach my $algo (sort(keys(%$algos))) {
+    my ($status, $hash) = ftpasswd_hash("--$algo", $passwd);
+
+    # Not every system supports every algorithm.
+    if ($status == 16) {
+      $self->assert(!defined($hash),
+        test_msg("Expected no hash for --$algo, got '$hash'"));
+      next;
+    }
+
+    $self->assert($status == 0,
+      test_msg("Expected exit status 0 for --$algo, got $status"));
+    $self->assert(defined($hash) && index($hash, $algos->{$algo}) == 0,
+      test_msg("Expected hash starting with '$algos->{$algo}' for --$algo"));
+
+    my $res = crypt($passwd, $hash);
+    $self->assert(defined($res) && $res eq $hash,
+      test_msg("Expected '$hash' to match password"));
+  }
+}
+
+sub ftpasswd_hash_unsupported_algorithm {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+
+  # Find an algorithm that this system does not support.
+  my $unsupported;
+  foreach my $algo (qw(argon2id bcrypt sha256 sha512 md5 des)) {
+    my ($status, $hash) = ftpasswd_hash("--$algo", 'test');
+    if ($status == 16) {
+      $unsupported = $algo;
+      last;
+    }
+  }
+
+  unless (defined($unsupported)) {
+    print STDERR " + system supports all algorithms, skipping test\n";
+    return;
+  }
+
+  my $ftpasswd = get_ftpasswd_bin();
+  my $passwd_file = File::Spec->rel2abs("$tmpdir/ftpd.passwd");
+  my $home_dir = File::Spec->rel2abs($tmpdir);
+  local $SIG{CHLD} = 'DEFAULT';
+  my $opts = "--passwd --stdin --file=$passwd_file --uid=500 --gid=500 --home=$home_dir --shell=/bin/false";
+
+  `echo test | $ftpasswd $opts --name=proftpd1 2>&1`;
+  $self->assert($? == 0, test_msg("Failed to add user 'proftpd1'"));
+
+  my $read_file = sub {
+    open(my $fh, "< $passwd_file") or die("Can't read $passwd_file: $!");
+    local $/;
+    my $data = <$fh>;
+    close($fh);
+    return $data;
+  };
+
+  my $expected = $read_file->();
+
+  # The existing entries must survive a failure to hash the new password.
+  `echo test | $ftpasswd $opts --name=proftpd2 --$unsupported 2>&1`;
+  my $status = $? >> 8;
+  $self->assert($status == 16,
+    test_msg("Expected exit status 16 for --$unsupported, got $status"));
+
+  my $data = $read_file->();
+  $self->assert($data eq $expected,
+    test_msg("Expected unchanged passwd file, got '$data'"));
+
+  my $file_mode = sprintf("%lo", (stat($passwd_file))[2] & 07777);
+  $self->assert($file_mode eq '440',
+    test_msg("Expected perms '440', got '$file_mode'"));
 }
 
 1;
