@@ -97,6 +97,11 @@ my $TESTS = {
     test_class => [qw(forking)],
   },
 
+  ban_permit_without_name => {
+    order => ++$order,
+    test_class => [qw(forking)],
+  },
+
 };
 
 sub new {
@@ -2353,6 +2358,126 @@ EOC
   # Stop server
   server_stop($setup->{pid_file});
   $self->assert_child_ok($pid);
+
+  test_cleanup($setup, $ex);
+}
+
+sub ftpdctl {
+  my $sock_file = shift;
+  my $ctrl_cmd = shift;
+
+  my $ftpdctl_bin;
+  if ($ENV{PROFTPD_TEST_PATH}) {
+    $ftpdctl_bin = "$ENV{PROFTPD_TEST_PATH}/ftpdctl";
+
+  } else {
+    $ftpdctl_bin = '../ftpdctl';
+  }
+
+  my $verbosity = '';
+  if ($ENV{TEST_VERBOSE}) {
+    $verbosity = '-v';
+  }
+
+  my $cmd = "$ftpdctl_bin -s $sock_file $verbosity $ctrl_cmd";
+
+  if ($ENV{TEST_VERBOSE}) {
+    print STDERR "Executing ftpdctl: $cmd\n";
+  }
+
+  my @lines = `$cmd`;
+  my $exit_code = $?;
+
+  my $exit_status = $exit_code >> 8;
+  if ($exit_code == -1) {
+    $exit_status = -1;
+  }
+
+  return ($exit_status, \@lines);
+}
+
+sub ban_permit_without_name {
+  my $self = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'ban');
+
+  my $ban_tab = File::Spec->rel2abs("$tmpdir/ban.tab");
+  my $ctrls_sock = File::Spec->rel2abs("$tmpdir/ctrls.sock");
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    # Needed for finding the server by its address.
+    SocketBindTight => 'on',
+
+    IfModules => {
+      'mod_ban.c' => {
+        BanEngine => 'on',
+        BanLog => $setup->{log_file},
+        BanTable => $ban_tab,
+        BanControlsACLs => 'all allow user *',
+      },
+
+      'mod_ctrls.c' => {
+        ControlsEngine => 'on',
+        ControlsLog => $setup->{log_file},
+        ControlsSocket => $ctrls_sock,
+        ControlsACLs => 'all allow user *',
+        ControlsSocketACL => 'allow user *',
+        ControlsInterval => 1,
+      },
+
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  my $ex;
+
+  # Start server
+  server_start($setup->{config_file});
+  sleep(2);
+
+  eval {
+    local $SIG{CHLD} = 'DEFAULT';
+
+    # The name is only needed when there are any bans.
+    my ($exit_status, $lines) = ftpdctl($ctrls_sock, "ban user foo");
+    $self->assert($exit_status == 0,
+      test_msg("Expected exit status 0, got $exit_status"));
+
+    foreach my $type (qw(user host class user\@host)) {
+      ($exit_status, $lines) = ftpdctl($ctrls_sock,
+        "permit $type -s 127.0.0.1#$port");
+      $self->assert($exit_status != 0,
+        test_msg("Expected non-zero exit status, got $exit_status"));
+
+      my $matches = grep { /missing parameters/ } @$lines;
+      $self->assert($matches == 1,
+        test_msg("Expected 'missing parameters', got '@$lines'"));
+    }
+
+    # The daemon must still be there, and the ban in place.
+    ($exit_status, $lines) = ftpdctl($ctrls_sock, 'ban info');
+    $self->assert($exit_status == 0,
+      test_msg("Expected exit status 0, got $exit_status"));
+
+    my $matches = grep { /^ftpdctl:\s+foo$/ } @$lines;
+    $self->assert($matches == 1,
+      test_msg("Expected banned user 'foo', got '@$lines'"));
+  };
+  if ($@) {
+    $ex = $@;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
 
   test_cleanup($setup, $ex);
 }
