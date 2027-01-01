@@ -927,8 +927,55 @@ START_TEST (memscrub_test) {
 END_TEST
 
 START_TEST (getopt_reset_test) {
-  mark_point();
-  pr_getopt_reset();
+  register unsigned int i;
+  char *argv[] = { "user", "-s", "foo", "bar", NULL };
+  int argc = 4;
+
+  /* Parse the same arguments more than once, as happens when handling multiple
+   * requests in the same process.
+   */
+  for (i = 0; i < 3; i++) {
+    int optc;
+    char *server = NULL;
+
+    mark_point();
+    pr_getopt_reset();
+
+    while ((optc = getopt(argc, argv, "s:")) != -1) {
+      ck_assert_msg(optc == 's', "Expected 's', got '%c' (#%u)", optc, i+1);
+      server = optarg;
+    }
+
+    ck_assert_msg(server != NULL, "Failed to parse -s option (#%u)", i+1);
+    ck_assert_msg(strcmp(server, "foo") == 0, "Expected 'foo', got '%s' (#%u)",
+      server, i+1);
+    ck_assert_msg(optind == 3, "Expected optind 3, got %d (#%u)", optind, i+1);
+  }
+
+#if !defined(SOLARIS2) && !defined(HPUX11)
+  /* Now stop in the middle of some grouped options, and make sure that the
+   * rest of them are not seen after a reset.  There is no portable way of
+   * doing this on systems without `optreset`, where optind = 0 does not work.
+   */
+  {
+    int optc;
+    char *argv2[] = { "info", "-xve", NULL };
+    char *argv3[] = { "info", "-v", "foo", NULL };
+
+    mark_point();
+    pr_getopt_reset();
+    optc = getopt(2, argv2, "ev");
+    ck_assert_msg(optc == '?', "Expected '?', got %d", optc);
+
+    mark_point();
+    pr_getopt_reset();
+    optc = getopt(3, argv3, "ev");
+    ck_assert_msg(optc == 'v', "Expected 'v', got %d", optc);
+    optc = getopt(3, argv3, "ev");
+    ck_assert_msg(optc == -1, "Expected -1, got %d", optc);
+    ck_assert_msg(optind == 2, "Expected optind 2, got %d", optind);
+  }
+#endif /* !SOLARIS2 and !HPUX11 */
 }
 END_TEST
 
