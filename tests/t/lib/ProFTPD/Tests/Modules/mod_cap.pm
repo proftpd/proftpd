@@ -26,6 +26,36 @@ my $TESTS = {
     test_class => [qw(forking rootprivs)],
   },
 
+  cap_default_without_setuid_issue2611 => {
+    order => ++$order,
+    test_class => [qw(bug forking rootprivs)],
+  },
+
+  cap_rootrevoke_off_without_setuid_issue2611 => {
+    order => ++$order,
+    test_class => [qw(bug forking rootprivs)],
+  },
+
+  cap_caprootrevoke_off_without_setuid_issue2611 => {
+    order => ++$order,
+    test_class => [qw(bug forking rootprivs)],
+  },
+
+  cap_both_rootrevoke_off_with_setuid_issue2611 => {
+    order => ++$order,
+    test_class => [qw(bug forking rootprivs)],
+  },
+
+  cap_both_rootrevoke_off_set_without_setuid_issue2611 => {
+    order => ++$order,
+    test_class => [qw(bug forking rootprivs)],
+  },
+
+  cap_set_with_setuid_issue2611 => {
+    order => ++$order,
+    test_class => [qw(bug forking rootprivs)],
+  },
+
   cap_dac_override_ifuser_bug3576 => {
     order => ++$order,
     test_class => [qw(bug forking mod_ifsession rootprivs)],
@@ -1079,6 +1109,182 @@ sub cap_set_without_chown {
   }
 
   test_cleanup($setup, $ex);
+}
+
+# Logs in using the given extra configuration; returns the capabilities and the
+# real UID of the session process, as logged by mod_cap.
+sub cap_login_get_privs {
+  my $self = shift;
+  my $extra_config = shift;
+  my $cap_config = shift;
+  my $tmpdir = $self->{tmpdir};
+  my $setup = test_setup($tmpdir, 'cap');
+
+  my $config = {
+    PidFile => $setup->{pid_file},
+    ScoreboardFile => $setup->{scoreboard_file},
+    SystemLog => $setup->{log_file},
+
+    AuthUserFile => $setup->{auth_user_file},
+    AuthGroupFile => $setup->{auth_group_file},
+    AuthOrder => 'mod_auth_file.c',
+
+    # The log messages we expect are emitted at this level
+    DebugLevel => 9,
+
+    %$extra_config,
+
+    IfModules => {
+      'mod_cap.c' => $cap_config,
+
+      'mod_delay.c' => {
+        DelayEngine => 'off',
+      },
+    },
+  };
+
+  my ($port, $config_user, $config_group) = config_write($setup->{config_file},
+    $config);
+
+  # Open pipes, for use between the parent and child processes.  Specifically,
+  # the child will indicate when it's done with its test by writing a message
+  # to the parent.
+  my ($rfh, $wfh);
+  unless (pipe($rfh, $wfh)) {
+    die("Can't open pipe: $!");
+  }
+
+  my ($caps, $ex, $uid);
+
+  # Fork child
+  $self->handle_sigchld();
+  defined(my $pid = fork()) or die("Can't fork: $!");
+  if ($pid) {
+    eval {
+      my $client = ProFTPD::TestSuite::FTP->new('127.0.0.1', $port);
+      $client->login($setup->{user}, $setup->{passwd});
+
+      $client->quit();
+    };
+    if ($@) {
+      $ex = $@;
+    }
+
+    $wfh->print("done\n");
+    $wfh->flush();
+
+  } else {
+    eval { server_wait($setup->{config_file}, $rfh) };
+    if ($@) {
+      warn($@);
+      exit 1;
+    }
+
+    exit 0;
+  }
+
+  # Stop server
+  server_stop($setup->{pid_file});
+  $self->assert_child_ok($pid);
+
+  eval {
+    if (open(my $fh, "< $setup->{log_file}")) {
+      while (my $line = <$fh>) {
+        chomp($line);
+
+        if ($line =~ /mod_cap\/\S+: uid = (\d+), euid/) {
+          $uid = $1;
+
+        } elsif ($line =~ /mod_cap\/\S+: capabilities '(.*)'/) {
+          $caps = $1;
+          last;
+        }
+      }
+
+      close($fh);
+
+      $self->assert(defined($caps) && defined($uid),
+        test_msg("Did not see expected SystemLog messages"));
+
+    } else {
+      die("Can't read $setup->{log_file}: $!");
+    }
+  };
+  if ($@) {
+    $ex = $@ unless $ex;
+  }
+
+  test_cleanup($setup, $ex);
+  return ($caps, $uid);
+}
+
+sub cap_default_without_setuid_issue2611 {
+  my $self = shift;
+
+  my ($caps, $uid) = cap_login_get_privs($self, {}, {});
+
+  $self->assert($caps !~ /cap_set[ug]id/,
+    test_msg("Unexpected cap_setuid/cap_setgid in capabilities '$caps'"));
+  $self->assert($uid != 0, test_msg("Unexpected real UID 0"));
+}
+
+sub cap_rootrevoke_off_without_setuid_issue2611 {
+  my $self = shift;
+
+  my ($caps, $uid) = cap_login_get_privs($self, { RootRevoke => 'off' }, {});
+
+  $self->assert($caps !~ /cap_set[ug]id/,
+    test_msg("Unexpected cap_setuid/cap_setgid in capabilities '$caps'"));
+  $self->assert($uid != 0, test_msg("Unexpected real UID 0"));
+}
+
+sub cap_caprootrevoke_off_without_setuid_issue2611 {
+  my $self = shift;
+
+  my ($caps, $uid) = cap_login_get_privs($self, {}, {
+    CapabilitiesRootRevoke => 'off',
+  });
+
+  $self->assert($caps !~ /cap_set[ug]id/,
+    test_msg("Unexpected cap_setuid/cap_setgid in capabilities '$caps'"));
+  $self->assert($uid != 0, test_msg("Unexpected real UID 0"));
+}
+
+sub cap_both_rootrevoke_off_with_setuid_issue2611 {
+  my $self = shift;
+
+  my ($caps, $uid) = cap_login_get_privs($self, { RootRevoke => 'off' }, {
+    CapabilitiesRootRevoke => 'off',
+  });
+
+  $self->assert($caps =~ /cap_setuid/ && $caps =~ /cap_setgid/,
+    test_msg("Expected cap_setuid, cap_setgid in capabilities '$caps'"));
+  $self->assert($uid == 0, test_msg("Expected real UID 0, got $uid"));
+}
+
+sub cap_both_rootrevoke_off_set_without_setuid_issue2611 {
+  my $self = shift;
+
+  my ($caps, $uid) = cap_login_get_privs($self, { RootRevoke => 'off' }, {
+    CapabilitiesRootRevoke => 'off',
+    CapabilitiesSet => '-CAP_SETUID',
+  });
+
+  $self->assert($caps !~ /cap_set[ug]id/,
+    test_msg("Unexpected cap_setuid/cap_setgid in capabilities '$caps'"));
+  $self->assert($uid == 0, test_msg("Expected real UID 0, got $uid"));
+}
+
+sub cap_set_with_setuid_issue2611 {
+  my $self = shift;
+
+  my ($caps, $uid) = cap_login_get_privs($self, { RootRevoke => 'off' }, {
+    CapabilitiesSet => '+CAP_SETUID',
+  });
+
+  $self->assert($caps =~ /cap_setuid/ && $caps =~ /cap_setgid/,
+    test_msg("Expected cap_setuid, cap_setgid in capabilities '$caps'"));
+  $self->assert($uid != 0, test_msg("Unexpected real UID 0"));
 }
 
 sub cap_dac_override_ifuser_bug3576 {
