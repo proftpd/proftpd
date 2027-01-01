@@ -21,6 +21,8 @@
   existing file when AllowOverwrite is on.
 - Issue 2610 - TLSRenegotiate timeouts not applied to control limits, or
   enforced, as expected.
+- Issue 2611 - Remove the CAP_SETUID, CAP_SETGID capabilities from mod_cap
+  default capabilities.
 - Issue 2621 - Restore long (-l) directory listing format provided by FTP LIST.
 - Issue 2623 - Reject FTP STOR/APPE with non-zero REST before file creation.
 - Issue 2633 - Unauthenticated FTP SITE CHMOD/CHGRP results in two 530 replies

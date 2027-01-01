@@ -9,6 +9,11 @@ ChangeLog files.
 1.3.10rc8
 ----------
 
+  + Remove the CAP_SETUID, CAP_SETGID capabilities from mod_cap default
+    capabilities.  They are now retained only when both "RootRevoke off" and
+    "CapabilitiesRootRevoke off" are configured, or when explicitly requested
+    via "CapabilitiesSet +CAP_SETUID".
+
   + Changed Directives
 
       RedisServer ssl-verify-identity:true

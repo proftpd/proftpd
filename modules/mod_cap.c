@@ -73,8 +73,11 @@ static unsigned char use_capabilities = TRUE;
 #define CAP_USE_FOWNER		0x0020
 #define CAP_USE_FSETID		0x0040
 
-/* CAP_SETUID is enabled by default. */
-#define CAP_DEFAULT_FLAGS	CAP_USE_SETUID
+/* Set when CAP_SETUID has been explicitly removed via CapabilitiesSet. */
+#define CAP_REMOVE_SETUID	0x0080
+
+/* None of the configurable capabilities are enabled by default. */
+#define CAP_DEFAULT_FLAGS	0
 static unsigned int cap_flags = CAP_DEFAULT_FLAGS;
 
 module cap_module;
@@ -235,7 +238,12 @@ MODRET set_caps(cmd_rec *cmd) {
       }
 
     } else if (strcasecmp(ptr, "CAP_SETUID") == 0) {
-      if (*cap == '-') {
+      if (*cap == '+') {
+        flags |= CAP_USE_SETUID;
+        flags &= ~CAP_REMOVE_SETUID;
+
+      } else {
+        flags |= CAP_REMOVE_SETUID;
         flags &= ~CAP_USE_SETUID;
       }
 
@@ -276,6 +284,34 @@ MODRET set_capengine(cmd_rec *cmd) {
   return PR_HANDLED(cmd);
 }
 
+/* Returns TRUE if root privileges will be revoked for this session, per the
+ * RootRevoke rules used by mod_auth and mod_sftp, and FALSE otherwise.  The
+ * `explicit_off` argument indicates whether "RootRevoke off" was configured.
+ */
+static int cap_have_root_revoke(int *explicit_off) {
+  config_rec *c;
+
+  *explicit_off = FALSE;
+
+  c = find_config(main_server->conf, CONF_PARAM, "RootRevoke", FALSE);
+  if (c != NULL) {
+    if (*((int *) c->argv[0]) == FALSE) {
+      *explicit_off = TRUE;
+      return FALSE;
+    }
+
+    return TRUE;
+  }
+
+  /* Root privileges are implicitly retained for any UserOwner directives. */
+  c = find_config(main_server->conf, CONF_PARAM, "UserOwner", TRUE);
+  if (c != NULL) {
+    return FALSE;
+  }
+
+  return TRUE;
+}
+
 /* Command handlers
  */
 
@@ -285,6 +321,7 @@ MODRET set_capengine(cmd_rec *cmd) {
  */
 MODRET cap_post_pass(cmd_rec *cmd) {
   int cap_root_revoke = TRUE, need_cap_chown = FALSE, res;
+  int root_revoke, root_revoke_off = FALSE;
   config_rec *c;
   unsigned char *cap_engine = NULL, *authenticated = NULL;
   uid_t dst_uid = PR_ROOT_UID;
@@ -338,10 +375,31 @@ MODRET cap_post_pass(cmd_rec *cmd) {
         ": adding CAP_FSETID capability");
     }
 
-    if (!(cap_flags & CAP_USE_SETUID)) {
+    if (cap_flags & CAP_USE_SETUID) {
       pr_log_debug(DEBUG3, MOD_CAP_VERSION
-        ": removing CAP_SETUID capability");
+        ": adding CAP_SETUID and CAP_SETGID capabilities");
     }
+  }
+
+  c = find_config(main_server->conf, CONF_PARAM, "CapabilitiesRootRevoke",
+    FALSE);
+  if (c != NULL) {
+    cap_root_revoke = *((int *) c->argv[0]);
+  }
+
+  root_revoke = cap_have_root_revoke(&root_revoke_off);
+
+  /* The CAP_SETUID and CAP_SETGID capabilities would allow a session process
+   * to regain root privileges.  Retain them only if the session has been
+   * explicitly configured to keep its root privileges (Issue #2611).
+   */
+  if (root_revoke_off == TRUE &&
+      cap_root_revoke == FALSE &&
+      !(cap_flags & (CAP_USE_SETUID|CAP_REMOVE_SETUID))) {
+    pr_log_debug(DEBUG9, MOD_CAP_VERSION ": retaining CAP_SETUID and "
+      "CAP_SETGID capabilities per RootRevoke/CapabilitiesRootRevoke "
+      "configuration");
+    cap_flags |= CAP_USE_SETUID;
   }
 
   /* Do recursive looks for any UserOwner/GroupOwner directives; honoring those
@@ -463,14 +521,12 @@ MODRET cap_post_pass(cmd_rec *cmd) {
   }
 #endif /* PR_SET_KEEPCAPS */
 
-  /* Unless the config requests it, drop root privs completely. */
-  c = find_config(main_server->conf, CONF_PARAM, "CapabilitiesRootRevoke",
-    FALSE);
-  if (c != NULL) {
-    cap_root_revoke = *((int *) c->argv[0]);
-  }
-
-  if (cap_root_revoke == TRUE) {
+  /* Unless the config requests it, drop root privs completely.  If RootRevoke
+   * is in effect, we must do so here; without the CAP_SETUID capability, the
+   * later revocation done by e.g. mod_auth cannot change our real UID.
+   */
+  if (cap_root_revoke == TRUE ||
+      root_revoke == TRUE) {
     dst_uid = session.uid;
 
   } else {
@@ -610,51 +666,6 @@ static int cap_sess_init(void) {
   }
 
   if (use_capabilities == TRUE) {
-    int use_setuid = FALSE;
-
-    /* We need to check for things which want to revoke root privs altogether:
-     * mod_exec, mod_sftp, and the RootRevoke directive.  Revoking root privs
-     * completely requires the SETUID/SETGID capabilities.
-     */
-
-    if (use_setuid == FALSE &&
-        pr_module_exists("mod_sftp.c")) {
-      config_rec *c;
-
-      c = find_config(main_server->conf, CONF_PARAM, "SFTPEngine", FALSE);
-      if (c != NULL &&
-          *((int *) c->argv[0]) == TRUE) {
-        use_setuid = TRUE;
-      }
-    }
-
-    if (use_setuid == FALSE &&
-        pr_module_exists("mod_exec.c")) {
-      config_rec *c;
-
-      c = find_config(main_server->conf, CONF_PARAM, "ExecEngine", FALSE);
-      if (c != NULL &&
-          *((unsigned char *) c->argv[0]) == TRUE) {
-        use_setuid = TRUE;
-      }
-    }
-
-    if (use_setuid == FALSE) {
-      config_rec *c;
-
-      c = find_config(main_server->conf, CONF_PARAM, "RootRevoke", FALSE);
-      if (c != NULL &&
-          *((unsigned char *) c->argv[0]) == TRUE) {
-        use_setuid = TRUE;
-      }
-    }
-
-    if (use_setuid == TRUE) {
-      cap_flags |= CAP_USE_SETUID;
-      pr_log_debug(DEBUG3, MOD_CAP_VERSION
-        ": adding CAP_SETUID and CAP_SETGID capabilities");
-    }
-
 #if defined(CAP_AUDIT_WRITE)
     if (pr_module_exists("mod_auth_pam.c")) {
       cap_flags |= CAP_USE_AUDIT_WRITE;

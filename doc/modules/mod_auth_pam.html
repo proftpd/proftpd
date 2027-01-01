@@ -253,6 +253,10 @@ drop root privileges after authentication -- although this is not recommended:
 <pre>
   # Do not revoke root privileges after authentication
   RootRevoke off
+
+  &lt;IfModule mod_cap.c&gt;
+    CapabilitiesRootRevoke off
+  &lt;/IfModule&gt;
 </pre>
 
 <p><a name="AuthPAMAuthoritative">
