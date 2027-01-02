@@ -3131,7 +3131,13 @@ static struct fxp_handle *fxp_handle_create(pool *p) {
      */
     pr_signals_handle();
 
-    RAND_bytes(data, data_len);
+    if (RAND_bytes(data, data_len) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "unable to obtain %lu random bytes for SFTP handle: %s",
+        (unsigned long) data_len, sftp_crypto_get_errors());
+      destroy_pool(sub_pool);
+      return NULL;
+    }
 
     /* Encode the data as hex to create the handle ID. */
     handle = pr_str_bin2hex(fxh->pool, data, data_len, PR_STR_FL_HEX_USE_LC);

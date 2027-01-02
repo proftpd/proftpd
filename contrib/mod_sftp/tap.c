@@ -230,7 +230,13 @@ int sftp_tap_send_packet(void) {
 
     rand_data = palloc(pkt->pool, rand_datalen);
 
-    RAND_bytes(rand_data, rand_datalen);
+    if (RAND_bytes(rand_data, rand_datalen) != 1) {
+      (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+        "unable to obtain %lu random bytes for SSH2_MSG_IGNORE: %s",
+        (unsigned long) rand_datalen, sftp_crypto_get_errors());
+      destroy_pool(pkt->pool);
+      return -1;
+    }
 
     sftp_msg_write_byte(&buf, &buflen, SFTP_SSH2_MSG_IGNORE);
     sftp_msg_write_data(&buf, &buflen, rand_data, rand_datalen, TRUE);
