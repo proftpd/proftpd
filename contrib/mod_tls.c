@@ -13321,6 +13321,87 @@ static int tls_netio_shutdown_cb(pr_netio_stream_t *nstrm, int how) {
   return shutdown(nstrm->strm_fd, how);
 }
 
+/* How long, in milliseconds, a TLS write on a nonblocking control stream
+ * (e.g. via pr_netio_write_async()) waits for the connection to become ready
+ * before reporting that it would block.
+ */
+#define TLS_NONBLOCKING_CTRL_WRITE_TIMEOUT_MS	1000
+
+/* tls_write() reports SSL_ERROR_WANT_WRITE/WANT_READ as a simulated EINTR,
+ * asking to be called again.  Callers of pr_netio_write_async() retry that
+ * EINTR immediately, without polling, so on a control connection whose client
+ * does not read, they would spin for as long as the client does not read.
+ * For such nonblocking control streams, wait (briefly) for the descriptor to
+ * become ready and retry here, so that transient conditions still succeed;
+ * if it is still not ready after that, report EWOULDBLOCK, as write(2) would,
+ * so that the caller gives up as it does without TLS.
+ */
+static ssize_t tls_write_nonblocking_ctrl(SSL *ssl, int fd, const void *buf,
+    size_t len) {
+  ssize_t res;
+  int xerrno;
+  struct timeval start, now;
+
+  gettimeofday(&start, NULL);
+
+  while (TRUE) {
+    fd_set rfds, wfds;
+    struct timeval tv;
+    long elapsed_ms, remaining_ms;
+
+    gettimeofday(&now, NULL);
+    elapsed_ms = ((now.tv_sec - start.tv_sec) * 1000L) +
+      ((now.tv_usec - start.tv_usec) / 1000L);
+    remaining_ms = TLS_NONBLOCKING_CTRL_WRITE_TIMEOUT_MS - elapsed_ms;
+    if (remaining_ms <= 0) {
+      pr_trace_msg(trace_channel, 17,
+        "TLS write on nonblocking control stream fd %d would block, "
+        "returning EWOULDBLOCK", fd);
+      errno = EWOULDBLOCK;
+      return -1;
+    }
+
+    FD_ZERO(&rfds);
+    FD_ZERO(&wfds);
+    if (SSL_want_read(ssl)) {
+      FD_SET(fd, &rfds);
+
+    } else {
+      FD_SET(fd, &wfds);
+    }
+
+    tv.tv_sec = remaining_ms / 1000L;
+    tv.tv_usec = (remaining_ms % 1000L) * 1000L;
+
+    res = select(fd + 1, &rfds, &wfds, NULL, &tv);
+    if (res < 0) {
+      xerrno = errno;
+
+      if (xerrno == EINTR) {
+        /* The overall timeout still applies. */
+        continue;
+      }
+
+      errno = xerrno;
+      return -1;
+    }
+
+    if (res == 0) {
+      /* Timed out; the next iteration reports EWOULDBLOCK. */
+      continue;
+    }
+
+    res = tls_write(ssl, buf, len);
+    xerrno = errno;
+
+    if (res >= 0 ||
+        xerrno != EINTR) {
+      errno = xerrno;
+      return res;
+    }
+  }
+}
+
 static int tls_netio_write_cb(pr_netio_stream_t *nstrm, char *buf,
     size_t buflen) {
   SSL *ssl;
@@ -13346,6 +13427,22 @@ static int tls_netio_write_cb(pr_netio_stream_t *nstrm, char *buf,
 
     res = tls_write(ssl, buf, buflen);
     xerrno = errno;
+
+    if (res < 0 &&
+        xerrno == EINTR &&
+        nstrm->strm_type == PR_NETIO_STRM_CTRL) {
+      int fd_flags;
+
+      /* Data streams can be nonblocking during transfers, but are written
+       * via pr_netio_write(), which polls; they keep the simulated EINTR.
+       */
+      fd_flags = fcntl(nstrm->strm_fd, F_GETFL);
+      if (fd_flags >= 0 &&
+          (fd_flags & O_NONBLOCK)) {
+        res = tls_write_nonblocking_ctrl(ssl, nstrm->strm_fd, buf, buflen);
+        xerrno = errno;
+      }
+    }
 
     bread = (BIO_number_read(rbio) - rbio_rbytes) +
       (BIO_number_read(wbio) - wbio_rbytes);
