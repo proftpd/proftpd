@@ -2661,18 +2661,16 @@ static int write_kexinit(struct ssh2_packet *pkt, struct sftp_kex *kex) {
 
   sftp_msg_write_byte(&buf, &buflen, SFTP_SSH2_MSG_KEXINIT);
 
-  /* Try first to use cryptographically secure bytes for the cookie.
-   * If that fails (e.g. if the PRNG hasn't been seeded well), use
-   * pseudo-cryptographically secure bytes.
+  /* RFC 4253 requires a random cookie.  If we cannot obtain one, fail the
+   * key exchange rather than send a predictable value.
    */
   memset(cookie, 0, sizeof(cookie));
-#if OPENSSL_VERSION_NUMBER >= 0x10100000L
-  RAND_bytes(cookie, sizeof(cookie));
-#else
   if (RAND_bytes(cookie, sizeof(cookie)) != 1) {
-    RAND_pseudo_bytes(cookie, sizeof(cookie));
+    (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
+      "unable to obtain %lu random bytes for KEXINIT cookie: %s",
+      (unsigned long) sizeof(cookie), sftp_crypto_get_errors());
+    return -1;
   }
-#endif /* prior to OpenSSL-1.1.0 */
 
   sftp_msg_write_data(&buf, &buflen, cookie, sizeof(cookie), FALSE);
 
@@ -5112,6 +5110,8 @@ static int get_mlkem768_shared_key(pool *p, EVP_PKEY *client_mlkem768,
     (void) pr_log_writefile(sftp_logfd, MOD_SFTP_VERSION,
       "unable to obtain %lu random bytes: %s", (unsigned long) sizeof(rand),
       sftp_crypto_get_errors());
+    EVP_PKEY_CTX_free(pctx);
+    return -1;
   }
 
   params[0] = OSSL_PARAM_construct_octet_ptr("data", (void *) rand,
